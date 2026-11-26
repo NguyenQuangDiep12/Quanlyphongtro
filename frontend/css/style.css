@@ -167,7 +167,8 @@ tfoot td { font-weight: 700; background: var(--head-bg); }
 .modal.wide { max-width: 860px; }
 .modal-header { background: var(--blue); color: #fff; padding: 10px 16px; }
 .modal-header h3 { font-size: 16px; font-weight: 400; }
-.modal-body { padding: 16px; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.modal-body { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.modal-body > * { flex-shrink: 0; min-width: 0; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; background: var(--head-bg); border-top: 1px solid var(--border); flex-wrap: wrap; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .form-grid .full { grid-column: 1 / -1; }
