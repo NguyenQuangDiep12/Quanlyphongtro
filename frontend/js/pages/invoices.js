@@ -1,0 +1,175 @@
+// Hóa đơn và thanh toán (Chức năng 5)
+import { api, session } from '../api.js';
+import { esc, money, num, date, period, label, badge, table, card, modal, field, selectField, options, onAction, toast, confirmBox, printDoc, todayStr } from '../ui.js';
+
+const currentPeriod = () => todayStr().slice(0, 7);
+
+/** Hộp thoại lập hóa đơn hằng tháng: chọn hợp đồng + kỳ -> nhập chỉ số điện nước -> xem trước tổng tiền. */
+async function openCreate(reload) {
+  const contracts = await api.get('/contracts?status=ACTIVE');
+  if (!contracts.length) return toast('Chưa có hợp đồng nào đang hiệu lực', 'error');
+  const m = modal({
+    title: 'Lập hóa đơn hằng tháng', wide: true, submitText: 'Lập hóa đơn',
+    body: `<div class="form-grid">
+        ${selectField('contract_id', 'Hợp đồng', options(contracts.map((c) => ({ value: c.id, text: `${c.room_code} – ${c.tenant_name} (${c.code})` })), '', '-- Chọn phòng / hợp đồng --'), { required: true })}
+        ${field('period', 'Kỳ hóa đơn', { type: 'month', value: currentPeriod(), required: true })}
+      </div>
+      <div data-prepare class="muted">Chọn hợp đồng để nhập chỉ số điện, nước.</div>`,
+    onSubmit: async (d) => {
+      const readings = {};
+      m.querySelectorAll('[data-sid]').forEach((row) => {
+        readings[row.dataset.sid] = { old_index: row.querySelector('[data-old]').value, new_index: row.querySelector('[data-new]').value };
+      });
+      const r = await api.post('/invoices', { contract_id: d.contract_id, period: d.period, readings });
+      toast(`Đã lập hóa đơn ${r.code}: ${money(r.total)}`, 'success');
+      await reload();
+    },
+  });
+
+  let prep = null;
+  const box = m.querySelector('[data-prepare]');
+  const recalc = () => {
+    if (!prep) return;
+    let total = Math.round(prep.rent.quantity * prep.rent.unit_price);
+    m.querySelectorAll('[data-sid]').forEach((row) => {
+      const used = Math.max(0, Number(row.querySelector('[data-new]').value || 0) - Number(row.querySelector('[data-old]').value || 0));
+      const amount = used * Number(row.dataset.price);
+      row.querySelector('[data-amount]').textContent = money(amount);
+      total += amount;
+    });
+    total += prep.fixed.reduce((s, f) => s + Number(f.unit_price), 0);
+    m.querySelector('[data-total]').textContent = money(total);
+  };
+  const loadPrepare = async () => {
+    const cid = m.querySelector('[name=contract_id]').value;
+    const per = m.querySelector('[name=period]').value;
+    if (!cid || !per) return;
+    prep = await api.get(`/invoices/prepare?contract_id=${cid}&period=${per}`);
+    box.className = '';
+    box.innerHTML = `
+      ${prep.existing_invoice ? `<div class="alert red">Kỳ này đã có hóa đơn ${esc(prep.existing_invoice)}.</div>` : ''}
+      <table>
+        <thead><tr><th>Khoản</th><th>Chỉ số cũ</th><th>Chỉ số mới</th><th>Đơn giá</th><th class="right">Thành tiền</th></tr></thead>
+        <tbody>
+          <tr><td>${esc(prep.rent.description)}</td><td></td><td></td><td>${money(prep.rent.unit_price)}</td>
+              <td class="right">${money(Math.round(prep.rent.quantity * prep.rent.unit_price))}</td></tr>
+          ${prep.metered.map((s) => `
+            <tr data-sid="${s.id}" data-price="${s.unit_price}">
+              <td>${esc(s.name)} (${esc(s.unit)})</td>
+              <td><input data-old type="number" step="0.1" min="0" value="${s.old_index}" style="width:110px"></td>
+              <td><input data-new type="number" step="0.1" min="0" required style="width:110px" placeholder="Nhập"></td>
+              <td>${money(s.unit_price)}</td><td class="right" data-amount>${money(0)}</td>
+            </tr>`).join('')}
+          ${prep.fixed.map((f) => `<tr><td>${esc(f.name)}</td><td></td><td></td><td>${money(f.unit_price)}</td><td class="right">${money(f.unit_price)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="total-box"><span>Tổng cộng</span><span data-total></span></div>`;
+    box.querySelectorAll('input').forEach((i) => i.addEventListener('input', recalc));
+    recalc();
+  };
+  m.querySelector('[name=contract_id]').addEventListener('change', () => loadPrepare().catch((e) => toast(e.message, 'error')));
+  m.querySelector('[name=period]').addEventListener('change', () => loadPrepare().catch((e) => toast(e.message, 'error')));
+}
+
+/** Chi tiết hóa đơn + ghi nhận thanh toán. Dùng lại ở trang Trả phòng. */
+export async function openInvoice(id, reload) {
+  const inv = await api.get(`/invoices/${id}`);
+  const remaining = Number(inv.total_amount) - Number(inv.paid);
+  const canPay = !['PAID', 'CANCELLED'].includes(inv.status);
+  const detailTable = (forPrint) => `<table>
+      <thead><tr><th>STT</th><th>Nội dung</th><th>Số lượng</th><th>Đơn giá</th><th class="right">Thành tiền</th></tr></thead>
+      <tbody>${inv.details.map((d, i) => `<tr><td>${i + 1}</td><td>${esc(d.description)}</td><td>${num(d.quantity)}</td>
+        <td>${money(d.unit_price)}</td><td class="right">${money(d.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="4">TỔNG CỘNG${Number(inv.total_amount) < 0 ? ' (hoàn lại cho khách)' : ''}</td>
+        <td class="right">${money(inv.total_amount)}</td></tr>${forPrint ? '' : `
+        <tr><td colspan="4">Đã thanh toán</td><td class="right">${money(inv.paid)}</td></tr>
+        <tr><td colspan="4">Còn lại</td><td class="right">${money(remaining)}</td></tr>`}</tfoot></table>`;
+
+  const m = modal({
+    title: `Hóa đơn ${inv.code}`, wide: true,
+    body: `
+      <dl class="info-list">
+        <dt>Loại / Kỳ</dt><dd>${badge(inv.type)} ${period(inv.period)}</dd>
+        <dt>Phòng / Khách thuê</dt><dd>${esc(inv.room_code)} – ${esc(inv.tenant_name)} (${esc(inv.tenant_phone)})</dd>
+        <dt>Ngày lập / Hạn trả</dt><dd>${date(inv.issue_date)} / ${date(inv.due_date)}</dd>
+        <dt>Trạng thái</dt><dd>${badge(inv.status)}</dd>
+      </dl>
+      <div class="table-wrap">${detailTable(false)}</div>
+      <h4>Lịch sử thanh toán</h4>
+      ${table([
+        { label: 'Thời gian', render: (p) => date(p.paid_at) },
+        { label: 'Số tiền', render: (p) => money(p.amount), cls: 'right' },
+        { label: 'Hình thức', render: (p) => label(p.method) },
+        { label: 'Người nhận', key: 'received_by_name' }, { label: 'Ghi chú', key: 'note' },
+      ], inv.payments, { empty: 'Chưa có thanh toán' })}
+      ${canPay ? `<h4>${remaining < 0 ? 'Ghi nhận hoàn tiền cho khách' : 'Xác nhận khoản thanh toán'}</h4>
+        <div class="form-grid">
+          ${field('amount', 'Số tiền (đ)', { type: 'number', value: remaining, required: true, attrs: remaining < 0 ? 'readonly' : `min="1" max="${remaining}"` })}
+          ${selectField('method', 'Hình thức', options(['CASH', 'BANK_TRANSFER']))}
+          ${field('note', 'Ghi chú', { value: remaining < 0 ? 'Hoàn tiền cọc' : '' })}
+        </div>` : ''}`,
+    submitText: remaining < 0 ? 'Xác nhận đã hoàn tiền' : 'Xác nhận thanh toán',
+    onSubmit: canPay ? async (d) => {
+      const r = await api.post(`/invoices/${id}/payments`, d);
+      toast(r.status === 'PAID' ? 'Hóa đơn đã thanh toán đủ' : `Còn nợ ${money(r.remaining)}`, 'success');
+      if (reload) await reload();
+    } : undefined,
+    footer: `<button type="button" class="btn" data-action="print"> In hóa đơn</button>
+      ${session.isOwner() && inv.type === 'MONTHLY' && Number(inv.paid) === 0 && inv.status !== 'CANCELLED'
+        ? '<button type="button" class="btn btn-danger" data-action="cancel">Hủy hóa đơn</button>' : ''}`,
+  });
+  onAction(m, {
+    print: () => printDoc(inv.code, `
+      <p class="center"><b>NHÀ TRỌ – HÓA ĐƠN THU TIỀN</b></p>
+      <h1>${inv.type === 'SETTLEMENT' ? 'HÓA ĐƠN TẤT TOÁN' : `HÓA ĐƠN THÁNG ${period(inv.period)}`}</h1>
+      <p class="center">Số: ${esc(inv.code)} – Ngày lập: ${date(inv.issue_date)}</p>
+      <p>Phòng: <b>${esc(inv.room_code)}</b> &nbsp; Khách thuê: <b>${esc(inv.tenant_name)}</b> &nbsp; Hạn thanh toán: ${date(inv.due_date)}</p>
+      ${detailTable(true)}
+      <div class="sign"><div><b>Khách thuê</b><br><i>(Ký, ghi rõ họ tên)</i></div><div><b>Người lập</b><br><i>(Ký, ghi rõ họ tên)</i></div></div>`),
+    cancel: async () => {
+      if (!(await confirmBox('Hủy hóa đơn này? Có thể lập lại hóa đơn cho kỳ này sau khi hủy.', 'Hủy hóa đơn'))) return;
+      await api.post(`/invoices/${id}/cancel`); m.close(); toast('Đã hủy hóa đơn', 'success'); if (reload) await reload();
+    },
+  });
+}
+
+export default {
+  async render(el) {
+    const f = { period: '', status: '', type: '', q: '' };
+    const load = async () => {
+      const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+      const rows = await api.get(`/invoices${qs ? '?' + qs : ''}`);
+      const sum = (k) => rows.filter((r) => r.status !== 'CANCELLED').reduce((s, r) => s + Number(r[k]), 0);
+      el.querySelector('[data-list]').innerHTML = table([
+        { label: 'Mã HĐ', render: (r) => `<b>${esc(r.code)}</b>` },
+        { label: 'Loại', render: (r) => badge(r.type) },
+        { label: 'Kỳ', render: (r) => period(r.period) },
+        { label: 'Phòng', key: 'room_code' },
+        { label: 'Khách thuê', key: 'tenant_name' },
+        { label: 'Hạn trả', render: (r) => date(r.due_date) },
+        { label: 'Tổng tiền', render: (r) => money(r.total_amount), cls: 'right' },
+        { label: 'Đã trả', render: (r) => money(r.paid), cls: 'right' },
+        { label: 'Trạng thái', render: (r) => badge(r.status) },
+      ], rows, {
+        empty: 'Không có hóa đơn',
+        actions: (r) => `<button class="btn btn-sm ${['UNPAID', 'PARTIAL'].includes(r.status) ? 'btn-primary' : ''}" data-action="view" data-id="${r.id}">
+          ${['UNPAID', 'PARTIAL'].includes(r.status) ? 'Thu tiền' : 'Xem'}</button>`,
+        footer: `<tfoot><tr><td colspan="6">Tổng (${rows.length} hóa đơn)</td><td class="right">${money(sum('total_amount'))}</td><td class="right">${money(sum('paid'))}</td><td colspan="2"></td></tr></tfoot>`,
+      });
+    };
+
+    el.innerHTML = `
+      <div class="toolbar">
+        <input type="month" data-f="period" title="Kỳ hóa đơn">
+        <select data-f="status">${options(['UNPAID', 'PARTIAL', 'PAID', 'CANCELLED'], '', 'Tất cả trạng thái')}</select>
+        <select data-f="type">${options(['MONTHLY', 'SETTLEMENT'], '', 'Tất cả loại')}</select>
+        <input data-f="q" placeholder="Tìm phòng, khách, mã...">
+        <span class="spacer"></span>
+        <button class="btn btn-primary" data-action="create">+ Lập hóa đơn tháng</button>
+      </div>
+      ${card('Hóa đơn', '<div data-list></div>')}`;
+    el.querySelectorAll('[data-f]').forEach((i) => i.addEventListener('input', () => { f[i.dataset.f] = i.value; load(); }));
+    onAction(el, { create: () => openCreate(load), view: (id) => openInvoice(id, load) });
+    await load();
+  },
+};

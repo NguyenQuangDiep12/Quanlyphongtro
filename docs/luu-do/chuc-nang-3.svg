@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="796" viewBox="0 0 940 796" font-family="Arial, Helvetica, sans-serif">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker></defs>
+<rect width="940" height="796" fill="#fff"/>
+<rect x="20" y="20" width="900" height="34" fill="#fff" stroke="#000"/>
+<text x="470" y="42" text-anchor="middle" font-size="15" font-weight="bold">Chức năng 3: Trả phòng</text>
+<rect x="20" y="54" width="300" height="36" fill="#f2f2f2" stroke="#000"/>
+<text x="170" y="77" text-anchor="middle" font-size="14" font-weight="bold">Khách thuê</text>
+<rect x="20" y="90" width="300" height="686" fill="none" stroke="#000"/>
+<rect x="320" y="54" width="300" height="36" fill="#f2f2f2" stroke="#000"/>
+<text x="470" y="77" text-anchor="middle" font-size="14" font-weight="bold">Nhân viên</text>
+<rect x="320" y="90" width="300" height="686" fill="none" stroke="#000"/>
+<rect x="620" y="54" width="300" height="36" fill="#f2f2f2" stroke="#000"/>
+<text x="770" y="77" text-anchor="middle" font-size="14" font-weight="bold">Chủ trọ</text>
+<rect x="620" y="90" width="300" height="686" fill="none" stroke="#000"/>
+<polyline points="170,156 170,207" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="258,236 382,236" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="470,265 470,307" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="558,336 770,336 770,407" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="682,436 258,436" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="170,465 170,536 382,536" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="470,565 470,636 258,636" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<polyline points="170,665 170,716" fill="none" stroke="#000" stroke-width="1.3" marker-end="url(#arr)"/>
+<ellipse cx="170" cy="136" rx="52" ry="20" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="170" y="140.68" text-anchor="middle" font-size="13">Bắt đầu</text>
+<rect x="82" y="207" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="170" y="240.68" text-anchor="middle" font-size="13">Báo trả phòng</text>
+<rect x="382" y="207" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="470" y="232.68" text-anchor="middle" font-size="13">Kiểm tra phòng, CSVC và</text>
+<text x="470" y="248.68" text-anchor="middle" font-size="13">chỉ số điện nước</text>
+<rect x="382" y="307" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="470" y="324.68" text-anchor="middle" font-size="13">Lập hóa đơn tất toán</text>
+<text x="470" y="340.68" text-anchor="middle" font-size="13">(tiền còn nợ + bồi</text>
+<text x="470" y="356.68" text-anchor="middle" font-size="13">thường − cọc)</text>
+<rect x="682" y="407" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="770" y="440.68" text-anchor="middle" font-size="13">Duyệt hóa đơn tất toán</text>
+<rect x="82" y="407" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="170" y="432.68" text-anchor="middle" font-size="13">Thanh toán phần thiếu /</text>
+<text x="170" y="448.68" text-anchor="middle" font-size="13">nhận lại cọc</text>
+<rect x="382" y="507" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="470" y="524.68" text-anchor="middle" font-size="13">Lập biên bản kết thúc</text>
+<text x="470" y="540.68" text-anchor="middle" font-size="13">HĐ, cập nhật phòng</text>
+<text x="470" y="556.68" text-anchor="middle" font-size="13">&quot;Trống&quot;</text>
+<rect x="82" y="607" width="176" height="58" rx="4" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="170" y="632.68" text-anchor="middle" font-size="13">Ký biên bản, bàn giao</text>
+<text x="170" y="648.68" text-anchor="middle" font-size="13">phòng</text>
+<ellipse cx="170" cy="736" rx="52" ry="20" fill="#fff" stroke="#000" stroke-width="2.4"/>
+<text x="170" y="740.68" text-anchor="middle" font-size="13">Kết thúc</text>
+</svg>

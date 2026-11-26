@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quản lý phòng trọ</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Thanh tiêu đề chung -->
+  <header class="app-header">
+    <button class="menu-toggle" id="menu-toggle" aria-label="Mở menu" hidden>Menu</button>
+    <div class="app-title">
+      <div class="app-name">QLPT</div>
+      <div class="app-desc">PHẦN MỀM QUẢN LÝ PHÒNG TRỌ</div>
+    </div>
+    <div class="user-box" id="user-box" hidden>
+      <span>Xin chào, <b id="user-name"></b> (<span id="user-role"></span>)</span>
+      <button class="link-btn" id="btn-password">Đổi mật khẩu</button>
+      <button class="link-btn" id="btn-logout">Đăng xuất</button>
+    </div>
+  </header>
+
+  <!-- Màn hình đăng nhập -->
+  <section id="login-view" class="login-view" hidden>
+    <form id="login-form" class="login-box">
+      <div class="login-head">Đăng nhập</div>
+      <div class="login-body">
+        <label>Tên đăng nhập<input name="username" autocomplete="username" required></label>
+        <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label>
+        <p id="login-error" class="form-error"></p>
+      </div>
+      <div class="login-foot">
+        <span class="muted">Dành cho Chủ trọ và Nhân viên</span>
+        <button class="btn btn-primary" type="submit">Đăng nhập</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Giao diện chính -->
+  <div id="app-view" class="layout" hidden>
+    <aside class="sidebar" id="sidebar">
+      <nav id="nav"></nav>
+    </aside>
+    <main class="main">
+      <div class="page-head"><h2 id="page-title"></h2></div>
+      <div id="page" class="page"></div>
+    </main>
+  </div>
+
+  <footer class="app-footer">
+    <div>HỆ THỐNG QUẢN LÝ PHÒNG TRỌ</div>
+    <div>Phân tích thiết kế hệ thống thông tin</div>
+  </footer>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="js/config.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
