@@ -2,88 +2,3666 @@ openapi: 3.0.3
 info:
   title: API Quản lý phòng trọ
   version: 1.0.0
-  description: Tài liệu API cho hệ thống Quản lý phòng trọ (Chủ trọ và Nhân viên).
+  description: |
+    Tài liệu đặc tả REST API của hệ thống **Quản lý phòng trọ** (Node.js + Express + MySQL).
+
+    ## Quy ước chung
+    - **Base URL:** `/api` (ví dụ `http://localhost:3000/api`).
+    - **Xác thực:** mọi API (trừ `POST /auth/login` và `GET /health`) cần header `Authorization: Bearer <token>`. Token lấy từ `POST /auth/login`, hết hạn sau 8 giờ.
+    - **Vai trò:** `OWNER` (Chủ trọ) toàn quyền; `STAFF` (Nhân viên) bị `403` ở các API ghi chú "Chỉ Chủ trọ".
+    - **Định dạng:** request/response là JSON (`Content-Type: application/json`). Ngày `YYYY-MM-DD`, ngày giờ `YYYY-MM-DD HH:mm:ss` (giờ Việt Nam), kỳ hóa đơn `YYYY-MM`, tiền là số (đồng).
+    - **Lỗi:** luôn trả JSON `{ "error": "<thông báo tiếng Việt>" }`. `400` dữ liệu sai, `401` chưa đăng nhập/token hết hạn, `403` không đủ quyền, `404` không tìm thấy, `409` xung đột nghiệp vụ/trùng dữ liệu, `500` lỗi máy chủ.
+    - **ID không tồn tại hoặc sai kiểu** trong đường dẫn thường trả `404` (hoặc `400`/`409` tùy API), hãy kiểm tra theo mô tả từng API.
+
+    ## Thứ tự nghiệp vụ chính
+    1. Tạo khách thuê → `POST /registrations` (đặt cọc) → `POST /contracts` (lập hợp đồng) → Chủ trọ `POST /contracts/{id}/approve`.
+    2. Hằng tháng: `GET /invoices/prepare` → `POST /invoices` → `POST /invoices/{id}/payments`.
+    3. Trả phòng: `GET /terminations/prepare` → `POST /terminations` → Chủ trọ duyệt → thu/hoàn tiền → `POST /terminations/{id}/complete`.
+
+    ## Tài khoản mẫu (sau `npm run db:init`)
+    `chutro / 123456` (Chủ trọ), `nhanvien1 / 123456`, `nhanvien2 / 123456` (Nhân viên).
 servers:
-  - url: /api
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-  schemas:
-    Error:
-      type: object
-      properties:
-        error: { type: string, example: Phiên đăng nhập không hợp lệ hoặc đã hết hạn }
-  responses:
-    Unauthorized:
-      description: Thiếu token, token sai hoặc hết hạn
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-    Forbidden:
-      description: Không đủ quyền (ví dụ Nhân viên gọi API chỉ dành cho Chủ trọ)
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+- url: /api
+  description: Máy chủ hiện tại (cùng domain với trang này)
+tags:
+- name: Hệ thống
+  description: Kiểm tra sống
+- name: Xác thực
+  description: Đăng nhập, đổi mật khẩu
+- name: Nhân viên
+  description: Quản lý tài khoản nhân viên (chỉ Chủ trọ)
+- name: Phòng
+  description: Phòng trọ và thiết bị trong phòng
+- name: Kho thiết bị
+  description: Tồn kho thiết bị
+- name: Dịch vụ
+  description: Danh mục dịch vụ và bảng giá
+- name: Khách thuê
+  description: Hồ sơ khách thuê
+- name: Phiếu đăng ký
+  description: 'Chức năng 1: tiếp nhận khách, đặt cọc'
+- name: Hợp đồng
+  description: 'Chức năng 1: lập, duyệt, gia hạn hợp đồng'
+- name: Sửa chữa
+  description: 'Chức năng 2: sửa chữa thiết bị'
+- name: Hóa đơn
+  description: 'Chức năng 5: hóa đơn và thanh toán định kỳ'
+- name: Trả phòng
+  description: 'Chức năng 3: trả phòng, tất toán, kết thúc hợp đồng'
+- name: Báo cáo
+  description: 'Chức năng 4: báo cáo, thống kê'
 paths:
+  /health:
+    get:
+      tags:
+      - Hệ thống
+      summary: Kiểm tra máy chủ và kết nối DB
+      description: |-
+        **Quyền:** Không cần đăng nhập.
+
+        Đường dẫn thực tế là `/api/health`.
+      security: []
+      responses:
+        '200':
+          description: Máy chủ và DB hoạt động
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  db:
+                    type: string
+                    example: connected
+        '503':
+          description: Không kết nối được DB
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: error
+                  db:
+                    type: string
+                    example: connect ECONNREFUSED
   /auth/login:
     post:
-      tags: [Xác thực]
+      tags:
+      - Xác thực
       summary: Đăng nhập
+      description: |-
+        **Quyền:** Không cần đăng nhập.
+
+        Tài khoản mẫu sau `npm run db:init`: `chutro/123456` (Chủ trọ), `nhanvien1/123456`, `nhanvien2/123456` (Nhân viên). Token có hiệu lực 8 giờ.
+      operationId: login
+      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [username, password]
+              required:
+              - username
+              - password
               properties:
-                username: { type: string, example: chutro }
-                password: { type: string, example: '123456' }
+                username:
+                  type: string
+                  example: chutro
+                password:
+                  type: string
+                  example: '123456'
+            example:
+              username: chutro
+              password: '123456'
       responses:
         '200':
           description: Đăng nhập thành công
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  token: { type: string }
-                  user:
-                    type: object
-                    properties:
-                      id: { type: integer }
-                      username: { type: string }
-                      full_name: { type: string }
-                      role: { type: string, enum: [OWNER, STAFF] }
+                $ref: '#/components/schemas/LoginResponse'
         '400':
-          description: Thiếu username hoặc password
+          $ref: '#/components/responses/BadRequest'
         '401':
           description: Sai tên đăng nhập hoặc mật khẩu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Sai tên đăng nhập hoặc mật khẩu
         '403':
           description: Tài khoản đã bị khóa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Tài khoản đã bị khóa
   /auth/me:
     get:
-      tags: [Xác thực]
+      tags:
+      - Xác thực
       summary: Thông tin tài khoản đang đăng nhập
-      security: [{ bearerAuth: [] }]
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
       responses:
-        '200': { description: Thành công }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/change-password:
+    post:
+      tags:
+      - Xác thực
+      summary: Đổi mật khẩu của chính mình
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Mật khẩu mới tối thiểu 6 ký tự; mật khẩu cũ phải đúng (sai trả 400).
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - old_password
+              - new_password
+              properties:
+                old_password:
+                  type: string
+                  example: '123456'
+                new_password:
+                  type: string
+                  example: '654321'
+                  minLength: 6
+            example:
+              old_password: '123456'
+              new_password: '654321'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đổi mật khẩu thành công
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /users:
+    get:
+      tags:
+      - Nhân viên
+      summary: Danh sách tài khoản
+      description: '**Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - Nhân viên
+      summary: Tạo tài khoản nhân viên
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Tài khoản tạo ra luôn có vai trò STAFF. Trùng `username` trả 409.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffInput'
+            example:
+              username: nhanvien3
+              password: '123456'
+              full_name: Trần Văn Bình
+              phone: 0901234567
+              gender: MALE
+              position: Nhân viên
+              hired_date: '2026-01-01'
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /users/{id}:
+    put:
+      tags:
+      - Nhân viên
+      summary: Cập nhật hồ sơ nhân viên
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ sửa thông tin cá nhân, không sửa username/mật khẩu/vai trò.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffInput'
+            example:
+              full_name: Trần Văn Bình
+              phone: 0901234567
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/status:
+    patch:
+      tags:
+      - Nhân viên
+      summary: Khóa / mở khóa tài khoản nhân viên
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Không tự khóa chính mình (400). Chỉ áp dụng cho vai trò STAFF, ID khác trả 404.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - ACTIVE
+                  - LOCKED
+                  example: LOCKED
+            example:
+              status: LOCKED
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã cập nhật trạng thái
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/reset-password:
+    post:
+      tags:
+      - Nhân viên
+      summary: Đặt lại mật khẩu nhân viên
+      description: '**Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - password
+              properties:
+                password:
+                  type: string
+                  example: '123456'
+                  minLength: 6
+            example:
+              password: '123456'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã đặt lại mật khẩu
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /rooms:
     get:
-      tags: [Phòng]
+      tags:
+      - Phòng
       summary: Danh sách phòng
-      security: [{ bearerAuth: [] }]
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm hợp đồng đang mở (chờ duyệt/hiệu lực), tên khách thuê và số thiết bị hỏng.
+      security:
+      - bearerAuth: []
       parameters:
-        - in: query
-          name: status
-          schema: { type: string, enum: [AVAILABLE, OCCUPIED, MAINTENANCE] }
-        - in: query
-          name: q
-          schema: { type: string }
-          description: Tìm theo mã phòng
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - AVAILABLE
+          - OCCUPIED
+          - MAINTENANCE
+        description: Lọc theo trạng thái
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Tìm theo mã phòng (chứa chuỗi)
+        example: P1
       responses:
-        '200': { description: Thành công }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoomListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Phòng
+      summary: Thêm phòng
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        `room_code` bị chuyển IN HOA; trùng mã trả 409.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomInput'
+            example:
+              room_code: P301
+              floor: 3
+              area: 22.5
+              price: 2800000
+              max_occupants: 3
+              description: Phòng góc, có ban công
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /rooms/{id}:
+    get:
+      tags:
+      - Phòng
+      summary: Chi tiết phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm danh sách thiết bị, hợp đồng hiện tại và lịch sử thuê.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - Phòng
+      summary: Sửa thông tin phòng
+      description: '**Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomInput'
+            example:
+              room_code: P301
+              floor: 3
+              area: 22.5
+              price: 2900000
+              max_occupants: 3
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - Phòng
+      summary: Xóa phòng
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ xóa được phòng chưa có phiếu đăng ký/hợp đồng. Thiết bị còn tốt trong phòng được trả về kho.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã xóa phòng
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /rooms/{id}/status:
+    patch:
+      tags:
+      - Phòng
+      summary: Đưa phòng vào / ra khỏi bảo trì
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Không đổi được khi phòng đang có hợp đồng (409).
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - AVAILABLE
+                  - MAINTENANCE
+                  example: MAINTENANCE
+            example:
+              status: MAINTENANCE
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã cập nhật trạng thái phòng
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /rooms/{id}/equipments:
+    post:
+      tags:
+      - Phòng
+      summary: Lắp thiết bị từ kho vào phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Trừ tồn kho; nếu phòng đã có thiết bị đó thì cộng dồn số lượng.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - equipment_id
+              - quantity
+              properties:
+                equipment_id:
+                  type: integer
+                  example: 1
+                quantity:
+                  type: integer
+                  example: 1
+                  minimum: 1
+            example:
+              equipment_id: 1
+              quantity: 1
+      responses:
+        '201':
+          description: Đã lắp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã lắp thiết bị vào phòng
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /rooms/{id}/equipments/{reId}:
+    patch:
+      tags:
+      - Phòng
+      summary: Đổi tình trạng thiết bị trong phòng (báo hỏng)
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - name: reId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        description: ID bản ghi thiết bị trong phòng (trường `id` của RoomEquipment)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - condition
+              properties:
+                condition:
+                  type: string
+                  enum:
+                  - GOOD
+                  - BROKEN
+                  example: BROKEN
+            example:
+              condition: BROKEN
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã cập nhật tình trạng thiết bị
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Phòng
+      summary: Tháo thiết bị khỏi phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Thiết bị còn GOOD được cộng lại vào kho; BROKEN thì không.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - name: reId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        description: ID bản ghi thiết bị trong phòng
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã tháo thiết bị khỏi phòng
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /equipments:
+    get:
+      tags:
+      - Kho thiết bị
+      summary: Danh sách thiết bị trong kho
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EquipmentStock'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Kho thiết bị
+      summary: Thêm loại thiết bị
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Tên thiết bị là duy nhất (trùng trả 409).
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  example: Máy nước nóng
+                unit:
+                  type: string
+                  example: cái
+                  description: Mặc định "cái"
+                stock_quantity:
+                  type: integer
+                  example: 5
+                  minimum: 0
+                  description: Mặc định 0
+            example:
+              name: Máy nước nóng
+              unit: cái
+              stock_quantity: 5
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Equipment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /equipments/{id}:
+    put:
+      tags:
+      - Kho thiết bị
+      summary: Sửa tên / đơn vị thiết bị
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  example: Máy nước nóng
+                unit:
+                  type: string
+                  example: cái
+            example:
+              name: Máy nước nóng
+              unit: cái
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Equipment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /equipments/{id}/stock:
+    patch:
+      tags:
+      - Kho thiết bị
+      summary: Nhập (+) hoặc xuất hủy (−) kho
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        `delta` là số nguyên khác 0. Kết quả tồn kho không được âm (400).
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - delta
+              properties:
+                delta:
+                  type: integer
+                  example: 5
+                  description: Dương = nhập kho, âm = xuất
+            example:
+              delta: 5
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Equipment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /services:
+    get:
+      tags:
+      - Dịch vụ
+      summary: Danh sách dịch vụ và bảng giá
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Dịch vụ
+      summary: Thêm dịch vụ
+      description: '**Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).'
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+            example:
+              name: Internet
+              unit: tháng
+              unit_price: 100000
+              type: FIXED
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /services/{id}:
+    put:
+      tags:
+      - Dịch vụ
+      summary: Sửa dịch vụ / đổi đơn giá
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Đổi giá không ảnh hưởng hóa đơn cũ vì hóa đơn lưu đơn giá tại thời điểm lập.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+            example:
+              name: Điện
+              unit: kWh
+              unit_price: 3800
+              type: METERED
+              status: ACTIVE
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /tenants:
+    get:
+      tags:
+      - Khách thuê
+      summary: Danh sách khách thuê
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Tìm theo họ tên, CMND/CCCD hoặc SĐT
+        example: An
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TenantListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Khách thuê
+      summary: Thêm hồ sơ khách thuê
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        CMND/CCCD là duy nhất (trùng trả 409).
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantInput'
+            example:
+              full_name: Lê Thị Cúc
+              identity_number: 001099123456
+              phone: 0912000002
+              date_of_birth: '1999-01-15'
+              gender: FEMALE
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /tenants/{id}:
+    get:
+      tags:
+      - Khách thuê
+      summary: Chi tiết khách thuê
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm danh sách hợp đồng của khách.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - Khách thuê
+      summary: Sửa hồ sơ khách thuê
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantInput'
+            example:
+              full_name: Lê Thị Cúc
+              identity_number: 001099123456
+              phone: 0912000003
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - Khách thuê
+      summary: Xóa khách thuê
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Chỉ xóa được khách chưa có phiếu đăng ký/hợp đồng.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã xóa khách thuê
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /registrations:
+    get:
+      tags:
+      - Phiếu đăng ký
+      summary: Danh sách phiếu đăng ký (đặt cọc)
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - CONTRACTED
+          - CANCELLED
+        description: Lọc theo trạng thái
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Registration'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Phiếu đăng ký
+      summary: Lập phiếu đăng ký và ghi nhận tiền cọc
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Điều kiện: phòng đang AVAILABLE và chưa có phiếu PENDING/hợp đồng mở (409); số người ≤ `max_occupants` (400). Nếu không gửi `deposit_amount` thì cọc = 1 tháng tiền phòng. Mã phiếu dạng `PDKxxxx`.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - tenant_id
+              - room_id
+              - desired_start_date
+              properties:
+                tenant_id:
+                  type: integer
+                  example: 1
+                room_id:
+                  type: integer
+                  example: 5
+                num_occupants:
+                  type: integer
+                  example: 1
+                  minimum: 1
+                  description: Mặc định 1
+                deposit_amount:
+                  type: number
+                  minimum: 0
+                  example: 2500000
+                desired_start_date:
+                  type: string
+                  format: date
+                  example: '2026-12-01'
+                note:
+                  type: string
+                  example: Khách đặt cọc trực tiếp
+            example:
+              tenant_id: 1
+              room_id: 5
+              num_occupants: 1
+              desired_start_date: '2026-12-01'
+              note: Khách đặt cọc trực tiếp
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /registrations/{id}:
+    get:
+      tags:
+      - Phiếu đăng ký
+      summary: Chi tiết phiếu đăng ký
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registration'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /registrations/{id}/cancel:
+    post:
+      tags:
+      - Phiếu đăng ký
+      summary: Hủy phiếu đăng ký
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Chỉ hủy được phiếu đang PENDING (chưa lập hợp đồng), ngược lại 409.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã hủy phiếu đăng ký
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /contracts:
+    get:
+      tags:
+      - Hợp đồng
+      summary: Danh sách hợp đồng
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - ACTIVE
+          - ENDED
+          - CANCELLED
+        description: Lọc theo trạng thái
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Contract'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Hợp đồng
+      summary: Lập hợp đồng từ phiếu đăng ký
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Hợp đồng tạo ra ở trạng thái `PENDING_APPROVAL`, chờ Chủ trọ duyệt. Giá thuê và tiền cọc được chốt từ phòng/phiếu. `start_date` mặc định = ngày dự kiến vào ở của phiếu. `service_ids` chỉ nhận dịch vụ FIXED đang ACTIVE. Mã `HDTPxxxx`.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - registration_id
+              - end_date
+              properties:
+                registration_id:
+                  type: integer
+                  example: 1
+                start_date:
+                  type: string
+                  format: date
+                  example: '2026-12-01'
+                  description: Không bắt buộc
+                end_date:
+                  type: string
+                  format: date
+                  example: '2027-11-30'
+                  description: Phải sau ngày bắt đầu
+                service_ids:
+                  type: array
+                  items:
+                    type: integer
+                    example: 3
+            example:
+              registration_id: 1
+              end_date: '2027-11-30'
+              service_ids: []
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contract'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /contracts/{id}:
+    get:
+      tags:
+      - Hợp đồng
+      summary: Chi tiết hợp đồng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm dịch vụ cố định, hóa đơn và (nếu có) yêu cầu trả phòng.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContractDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /contracts/{id}/approve:
+    post:
+      tags:
+      - Hợp đồng
+      summary: Duyệt hợp đồng
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Hợp đồng → `ACTIVE`, phòng → `OCCUPIED`. Chỉ áp dụng khi hợp đồng đang `PENDING_APPROVAL`.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Hợp đồng đã có hiệu lực
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /contracts/{id}/reject:
+    post:
+      tags:
+      - Hợp đồng
+      summary: Từ chối hợp đồng
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Hợp đồng → `CANCELLED`, phiếu đăng ký liên quan → `CANCELLED`.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã từ chối hợp đồng
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /contracts/{id}/extend:
+    put:
+      tags:
+      - Hợp đồng
+      summary: Gia hạn hợp đồng
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ gia hạn hợp đồng `ACTIVE`; ngày mới phải sau ngày kết thúc hiện tại (400).
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - end_date
+              properties:
+                end_date:
+                  type: string
+                  format: date
+                  example: '2028-05-31'
+            example:
+              end_date: '2028-05-31'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã gia hạn hợp đồng
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /maintenance:
+    get:
+      tags:
+      - Sửa chữa
+      summary: Danh sách phiếu sửa chữa
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - APPROVED
+          - REJECTED
+          - DONE
+        description: Lọc theo trạng thái
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MaintenanceRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Sửa chữa
+      summary: Lập phiếu sửa chữa
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        `cost` > hạn mức → `PENDING_APPROVAL`, ngược lại → `APPROVED`. Nếu có `equipment_id`, thiết bị trong phòng được đánh dấu BROKEN. `used_from_stock` > 0 bắt buộc có `equipment_id`.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - room_id
+              - source
+              - description
+              properties:
+                room_id:
+                  type: integer
+                  example: 1
+                equipment_id:
+                  type: integer
+                  example: 2
+                source:
+                  type: string
+                  enum:
+                  - PERIODIC
+                  - TENANT_REPORT
+                  example: TENANT_REPORT
+                description:
+                  type: string
+                  example: Quạt trần kêu to
+                cost:
+                  type: number
+                  minimum: 0
+                  example: 150000
+                  description: Mặc định 0
+                used_from_stock:
+                  type: integer
+                  example: 0
+                  minimum: 0
+                  description: Mặc định 0
+            example:
+              room_id: 1
+              equipment_id: 2
+              source: TENANT_REPORT
+              description: Quạt trần kêu to
+              cost: 150000
+              used_from_stock: 0
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /maintenance/config:
+    get:
+      tags:
+      - Sửa chữa
+      summary: Hạn mức chi phí không cần duyệt
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Phiếu có `cost` lớn hơn hạn mức này sẽ chờ Chủ trọ duyệt. Mặc định 1.000.000 đ (biến môi trường `MAINTENANCE_APPROVAL_LIMIT`).
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  approval_limit:
+                    type: number
+                    example: 1000000
+                    description: Số tiền (đồng)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /maintenance/{id}/approve:
+    post:
+      tags:
+      - Sửa chữa
+      summary: Duyệt chi phí sửa chữa
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ áp dụng khi phiếu đang `PENDING_APPROVAL`, ngược lại 409.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã duyệt chi phí sửa chữa
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /maintenance/{id}/reject:
+    post:
+      tags:
+      - Sửa chữa
+      summary: Từ chối phiếu sửa chữa
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ áp dụng khi phiếu đang `PENDING_APPROVAL`, ngược lại 409.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã từ chối phiếu sửa chữa
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /maintenance/{id}/complete:
+    post:
+      tags:
+      - Sửa chữa
+      summary: Hoàn thành sửa chữa
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Chỉ phiếu `APPROVED`. Trừ vật tư trong kho (nếu có), đặt thiết bị về GOOD, phiếu → `DONE`.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã hoàn thành sửa chữa, cập nhật kho thiết bị
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /invoices:
+    get:
+      tags:
+      - Hóa đơn
+      summary: Danh sách hóa đơn
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - UNPAID
+          - PARTIAL
+          - PAID
+          - CANCELLED
+        description: Trạng thái
+      - name: period
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^\d{4}-(0[1-9]|1[0-2])$
+        description: Kỳ hóa đơn YYYY-MM
+        example: 2026-09
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - MONTHLY
+          - SETTLEMENT
+        description: Loại hóa đơn
+      - name: contract_id
+        in: query
+        required: false
+        schema:
+          type: integer
+        description: Lọc theo hợp đồng
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Tìm theo mã phòng, tên khách hoặc mã hóa đơn
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invoice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Hóa đơn
+      summary: Lập hóa đơn hằng tháng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Chỉ cho hợp đồng `ACTIVE`; kỳ phải nằm trong thời hạn hợp đồng (400); mỗi kỳ một hóa đơn (trùng → 409; hóa đơn đã hủy thì được lập lại). Bắt buộc có chỉ số mới cho mọi dịch vụ METERED đang ACTIVE. Hạn thanh toán mặc định = ngày lập + 10 ngày. Mã `HDxxxxx`.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - contract_id
+              - period
+              - readings
+              properties:
+                contract_id:
+                  type: integer
+                  example: 1
+                period:
+                  type: string
+                  example: 2026-12
+                  pattern: ^\d{4}-(0[1-9]|1[0-2])$
+                readings:
+                  $ref: '#/components/schemas/Readings'
+                issue_date:
+                  type: string
+                  format: date
+                  example: '2026-12-31'
+                  description: Mặc định hôm nay
+                due_date:
+                  type: string
+                  format: date
+                  example: '2027-01-10'
+                  description: Mặc định ngày lập + 10 ngày; không được trước ngày lập
+            example:
+              contract_id: 1
+              period: 2026-12
+              readings:
+                '1':
+                  new_index: 150
+                '2':
+                  new_index: 30
+      responses:
+        '201':
+          description: Đã lập
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    example: 7
+                  code:
+                    type: string
+                    example: HD00007
+                  total:
+                    type: number
+                    example: 3200000
+                    description: Số tiền (đồng)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /invoices/prepare:
+    get:
+      tags:
+      - Hóa đơn
+      summary: Chuẩn bị lập hóa đơn tháng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Trả gợi ý tiền phòng, chỉ số cũ của điện/nước, dịch vụ cố định. Tháng đầu vào ở giữa tháng được tính theo số ngày.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: contract_id
+        in: query
+        required: true
+        schema:
+          type: integer
+        description: ID hợp đồng
+        example: 1
+      - name: period
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^\d{4}-(0[1-9]|1[0-2])$
+        description: Kỳ YYYY-MM
+        example: 2026-12
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contract:
+                    $ref: '#/components/schemas/Contract'
+                  rent:
+                    type: object
+                    properties:
+                      description:
+                        type: string
+                        example: Tiền phòng tháng 12/2026
+                      quantity:
+                        type: number
+                        example: 1
+                      unit_price:
+                        type: number
+                        example: 2500000
+                        description: Số tiền (đồng)
+                  metered:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MeteredService'
+                  fixed:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Service'
+                  existing_invoice:
+                    type: string
+                    example: HD00003
+                    description: Mã hóa đơn nếu kỳ này đã được lập
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /invoices/{id}:
+    get:
+      tags:
+      - Hóa đơn
+      summary: Chi tiết hóa đơn
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm các dòng chi tiết và lịch sử thanh toán.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /invoices/{id}/payments:
+    post:
+      tags:
+      - Hóa đơn
+      summary: Ghi nhận thanh toán
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Cho phép trả từng phần. Khi còn nợ: `0 < amount ≤ số còn nợ`. Hóa đơn tất toán có tổng âm: phải gửi đúng số âm cần hoàn. Hóa đơn `PAID`/`CANCELLED` → 409. Hóa đơn đủ tiền → `PAID`, một phần → `PARTIAL`.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - amount
+              properties:
+                amount:
+                  type: number
+                  description: Dương = thu; âm = hoàn tiền cho khách
+                  example: 1000000
+                method:
+                  type: string
+                  enum:
+                  - CASH
+                  - BANK_TRANSFER
+                  example: CASH
+                  description: Mặc định CASH
+                note:
+                  type: string
+                  example: Thu đợt 1
+            example:
+              amount: 1000000
+              method: CASH
+              note: Thu đợt 1
+      responses:
+        '201':
+          description: Đã ghi nhận
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Đã ghi nhận thanh toán
+                  status:
+                    type: string
+                    enum:
+                    - UNPAID
+                    - PARTIAL
+                    - PAID
+                    example: PARTIAL
+                  remaining:
+                    type: number
+                    example: 2200000
+                    description: Số còn nợ sau khi thu
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /invoices/{id}/cancel:
+    post:
+      tags:
+      - Hóa đơn
+      summary: Hủy hóa đơn lập sai
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Không hủy được hóa đơn tất toán (409) hoặc hóa đơn đã có thanh toán (409).
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã hủy hóa đơn
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /terminations:
+    get:
+      tags:
+      - Trả phòng
+      summary: Danh sách yêu cầu trả phòng
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Termination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Trả phòng
+      summary: Lập yêu cầu trả phòng và hóa đơn tất toán
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Điều kiện: hợp đồng `ACTIVE`; chưa có yêu cầu trả phòng; **mọi hóa đơn tháng đã thanh toán đủ** (còn nợ → 409); ngày trả phòng không trước ngày bắt đầu hợp đồng (400). Hóa đơn tất toán gồm tiền phòng những ngày ở của tháng trả (nếu chưa lập), điện nước theo chỉ số cuối, bồi thường, và khấu trừ tiền cọc. Mã `TTxxxxx`.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - contract_id
+              - move_out_date
+              - readings
+              properties:
+                contract_id:
+                  type: integer
+                  example: 1
+                move_out_date:
+                  type: string
+                  format: date
+                  example: '2027-11-30'
+                readings:
+                  $ref: '#/components/schemas/Readings'
+                damage_fee:
+                  type: number
+                  minimum: 0
+                  example: 0
+                  description: Mặc định 0
+                equipment_note:
+                  type: string
+                  example: Hỏng 1 bóng đèn
+            example:
+              contract_id: 1
+              move_out_date: '2027-11-30'
+              readings:
+                '1':
+                  new_index: 400
+                '2':
+                  new_index: 90
+              damage_fee: 0
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Termination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /terminations/prepare:
+    get:
+      tags:
+      - Trả phòng
+      summary: Chuẩn bị trả phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Trả chỉ số công tơ cũ, hóa đơn chưa thanh toán và danh sách thiết bị trong phòng.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: contract_id
+        in: query
+        required: true
+        schema:
+          type: integer
+        description: ID hợp đồng
+        example: 1
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contract:
+                    $ref: '#/components/schemas/Contract'
+                  metered:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MeteredService'
+                  unpaid_invoices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code:
+                          type: string
+                          example: HD00003
+                        period:
+                          type: string
+                          example: 2026-11
+                        status:
+                          type: string
+                          enum:
+                          - UNPAID
+                          - PARTIAL
+                          example: UNPAID
+                  equipments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          example: Giường
+                        quantity:
+                          type: integer
+                          example: 1
+                        condition:
+                          type: string
+                          enum:
+                          - GOOD
+                          - BROKEN
+                          example: GOOD
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /terminations/{id}:
+    get:
+      tags:
+      - Trả phòng
+      summary: Chi tiết yêu cầu trả phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Kèm các dòng chi tiết của hóa đơn tất toán.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminationDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /terminations/{id}/approve:
+    post:
+      tags:
+      - Trả phòng
+      summary: Duyệt hóa đơn tất toán
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Chỉ khi đang `PENDING_APPROVAL`, ngược lại 409.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã duyệt tất toán
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /terminations/{id}/reject:
+    post:
+      tags:
+      - Trả phòng
+      summary: Từ chối tất toán
+      description: |-
+        **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
+
+        Xóa yêu cầu và hủy hóa đơn tất toán để nhân viên lập lại.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã từ chối, nhân viên cần kiểm tra và lập lại hóa đơn tất toán
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /terminations/{id}/complete:
+    post:
+      tags:
+      - Trả phòng
+      summary: Hoàn tất trả phòng
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Yêu cầu đã `APPROVED` và hóa đơn tất toán đã `PAID` (thu đủ hoặc đã ghi nhận hoàn cọc). Hợp đồng → `ENDED`, phòng → `AVAILABLE`.
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Đã lập biên bản kết thúc hợp đồng, phòng chuyển về trạng thái trống
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /reports/summary:
+    get:
+      tags:
+      - Báo cáo
+      summary: Số liệu tổng quan trang chủ
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/revenue:
+    get:
+      tags:
+      - Báo cáo
+      summary: Doanh thu theo tháng trong năm
+      description: |-
+        **Quyền:** Chủ trọ và Nhân viên.
+
+        Trả đủ 12 tháng. `year` sai định dạng sẽ bị bỏ qua và dùng năm hiện tại.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: year
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^\d{4}$
+        description: Năm (4 chữ số), mặc định năm hiện tại
+        example: '2026'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportRevenue'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/debts:
+    get:
+      tags:
+      - Báo cáo
+      summary: Công nợ (hóa đơn chưa thanh toán đủ)
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReportDebt'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/rooms:
+    get:
+      tags:
+      - Báo cáo
+      summary: Tình trạng phòng và cơ sở vật chất
+      description: '**Quyền:** Chủ trọ và Nhân viên.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReportRoom'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Dán token nhận được từ POST /auth/login (không gõ chữ "Bearer").
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      description: ID bản ghi
+      example: 1
+  responses:
+    BadRequest:
+      description: Dữ liệu gửi lên không hợp lệ (thiếu trường, sai định dạng, vi phạm ràng buộc)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 'Thiếu thông tin bắt buộc: room_code'
+    Unauthorized:
+      description: Thiếu token, token sai/hết hạn (8 giờ), hoặc tài khoản bị khóa
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Phiên đăng nhập không hợp lệ hoặc đã hết hạn
+    Forbidden:
+      description: Không đủ quyền (API chỉ dành cho Chủ trọ)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Bạn không có quyền thực hiện chức năng này
+    NotFound:
+      description: Không tìm thấy bản ghi
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Không tìm thấy dữ liệu
+    Conflict:
+      description: Xung đột nghiệp vụ / trạng thái không cho phép / dữ liệu trùng
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Dữ liệu bị trùng (mã, số CMND/CCCD, tên đăng nhập hoặc kỳ hóa đơn đã tồn tại)
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+          example: 'Thiếu thông tin bắt buộc: room_code'
+      description: Mọi lỗi (4xx, 5xx) đều trả JSON dạng này.
+    Message:
+      type: object
+      properties:
+        message:
+          type: string
+          example: Đã cập nhật
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          example: eyJ...
+        user:
+          type: object
+          properties:
+            id:
+              type: integer
+              example: 1
+            username:
+              type: string
+              example: chutro
+            full_name:
+              type: string
+              example: Phạm Thị Hoa
+            role:
+              type: string
+              enum:
+              - OWNER
+              - STAFF
+              example: OWNER
+    AuthUser:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        username:
+          type: string
+          example: chutro
+        full_name:
+          type: string
+          example: Phạm Thị Hoa
+        role:
+          type: string
+          enum:
+          - OWNER
+          - STAFF
+          example: OWNER
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - LOCKED
+          example: ACTIVE
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 2
+        username:
+          type: string
+          example: nhanvien1
+        full_name:
+          type: string
+          example: Nguyễn Thành Nam
+        phone:
+          type: string
+          example: 0987654321
+          nullable: true
+        address:
+          type: string
+          example: Minh Khai, Hà Nội
+          nullable: true
+        gender:
+          type: string
+          enum:
+          - MALE
+          - FEMALE
+          - OTHER
+          example: MALE
+          nullable: true
+        position:
+          type: string
+          example: Nhân viên
+          nullable: true
+        hired_date:
+          type: string
+          format: date
+          example: '2023-03-01'
+          nullable: true
+        role:
+          type: string
+          enum:
+          - OWNER
+          - STAFF
+          example: STAFF
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - LOCKED
+          example: ACTIVE
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+    StaffInput:
+      type: object
+      required:
+      - full_name
+      properties:
+        username:
+          type: string
+          example: nhanvien3
+          pattern: ^[a-zA-Z0-9_.]{3,50}$
+          description: Chỉ dùng khi tạo mới (POST). 3-50 ký tự gồm chữ, số, _ và .
+        password:
+          type: string
+          example: '123456'
+          minLength: 6
+          description: Chỉ dùng khi tạo mới (POST). Tối thiểu 6 ký tự
+        full_name:
+          type: string
+          example: Trần Văn Bình
+        phone:
+          type: string
+          example: 0901234567
+        address:
+          type: string
+          example: Cầu Giấy, Hà Nội
+        gender:
+          type: string
+          enum:
+          - MALE
+          - FEMALE
+          - OTHER
+          example: MALE
+        position:
+          type: string
+          example: Nhân viên
+        hired_date:
+          type: string
+          format: date
+          example: '2026-01-01'
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        full_name:
+          type: string
+          example: Trần Văn An
+        date_of_birth:
+          type: string
+          format: date
+          example: '1998-05-20'
+          nullable: true
+        gender:
+          type: string
+          enum:
+          - MALE
+          - FEMALE
+          - OTHER
+          example: MALE
+          nullable: true
+        identity_number:
+          type: string
+          example: 001098012345
+        phone:
+          type: string
+          example: 0901000001
+        email:
+          type: string
+          example: an@example.com
+          nullable: true
+        hometown:
+          type: string
+          example: Nam Định
+          nullable: true
+        permanent_address:
+          type: string
+          example: Nam Định
+          nullable: true
+        occupation:
+          type: string
+          example: Sinh viên
+          nullable: true
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+    TenantListItem:
+      allOf:
+      - $ref: '#/components/schemas/Tenant'
+      - type: object
+        properties:
+          current_room:
+            type: string
+            example: P101
+            description: Mã phòng đang thuê (hợp đồng ACTIVE), null nếu không có
+            nullable: true
+    TenantDetail:
+      allOf:
+      - $ref: '#/components/schemas/Tenant'
+      - type: object
+        properties:
+          contracts:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: integer
+                  example: 1
+                code:
+                  type: string
+                  example: HDTP0001
+                start_date:
+                  type: string
+                  format: date
+                  example: '2026-09-01'
+                end_date:
+                  type: string
+                  format: date
+                  example: '2027-08-31'
+                status:
+                  type: string
+                  enum:
+                  - PENDING_APPROVAL
+                  - ACTIVE
+                  - ENDED
+                  - CANCELLED
+                  example: ACTIVE
+                room_code:
+                  type: string
+                  example: P101
+    TenantInput:
+      type: object
+      required:
+      - full_name
+      - identity_number
+      - phone
+      properties:
+        full_name:
+          type: string
+          example: Lê Thị Cúc
+        identity_number:
+          type: string
+          example: 001099123456
+          pattern: ^(\d{9}|\d{12})$
+          description: CMND 9 số hoặc CCCD 12 số, không được trùng
+        phone:
+          type: string
+          example: 0912000002
+          pattern: ^0\d{9,10}$
+        date_of_birth:
+          type: string
+          format: date
+          example: '1999-01-15'
+        gender:
+          type: string
+          enum:
+          - MALE
+          - FEMALE
+          - OTHER
+          example: MALE
+        email:
+          type: string
+          example: cuc@example.com
+        hometown:
+          type: string
+          example: Hà Nam
+        permanent_address:
+          type: string
+          example: Hà Nam
+        occupation:
+          type: string
+          example: Nhân viên văn phòng
+    Room:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        room_code:
+          type: string
+          example: P101
+        floor:
+          type: integer
+          example: 1
+        area:
+          type: number
+          example: 20
+        price:
+          type: number
+          example: 2500000
+          description: Giá thuê / tháng (đồng)
+        max_occupants:
+          type: integer
+          example: 3
+        description:
+          type: string
+          example: Phòng tầng 1, có vệ sinh khép kín
+          nullable: true
+        status:
+          type: string
+          enum:
+          - AVAILABLE
+          - OCCUPIED
+          - MAINTENANCE
+          example: AVAILABLE
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+    RoomListItem:
+      allOf:
+      - $ref: '#/components/schemas/Room'
+      - type: object
+        properties:
+          contract_id:
+            type: integer
+            example: 1
+            nullable: true
+          contract_code:
+            type: string
+            example: HDTP0001
+            nullable: true
+          contract_status:
+            type: string
+            enum:
+            - PENDING_APPROVAL
+            - ACTIVE
+            example: ACTIVE
+            nullable: true
+          tenant_name:
+            type: string
+            example: Trần Văn An
+            nullable: true
+          broken_count:
+            type: integer
+            example: 0
+            description: Số dòng thiết bị đang hỏng trong phòng
+    RoomEquipment:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+          description: ID bản ghi thiết bị-trong-phòng (reId)
+        equipment_id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Giường
+        unit:
+          type: string
+          example: cái
+        quantity:
+          type: integer
+          example: 1
+        condition:
+          type: string
+          enum:
+          - GOOD
+          - BROKEN
+          example: GOOD
+    RoomDetail:
+      allOf:
+      - $ref: '#/components/schemas/Room'
+      - type: object
+        properties:
+          equipments:
+            type: array
+            items:
+              $ref: '#/components/schemas/RoomEquipment'
+          current_contract:
+            type: object
+            description: Hợp đồng đang chờ duyệt/hiệu lực của phòng, kèm tenant_name, tenant_phone
+            additionalProperties: true
+            nullable: true
+          history:
+            type: array
+            items:
+              type: object
+              properties:
+                code:
+                  type: string
+                  example: HDTP0001
+                start_date:
+                  type: string
+                  format: date
+                  example: '2026-09-01'
+                end_date:
+                  type: string
+                  format: date
+                  example: '2027-08-31'
+                status:
+                  type: string
+                  example: ACTIVE
+                tenant_name:
+                  type: string
+                  example: Trần Văn An
+    RoomInput:
+      type: object
+      required:
+      - room_code
+      - area
+      - price
+      properties:
+        room_code:
+          type: string
+          example: P301
+          description: Tự động chuyển IN HOA, không được trùng
+        floor:
+          type: integer
+          example: 3
+          description: Mặc định 1
+        area:
+          type: number
+          minimum: 1
+          example: 22.5
+        price:
+          type: number
+          minimum: 0
+          example: 2800000
+        max_occupants:
+          type: integer
+          example: 3
+          minimum: 1
+          maximum: 10
+          description: Mặc định 4; DB giới hạn 1-10
+        description:
+          type: string
+          example: Phòng góc, có ban công
+    Equipment:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Quạt trần
+        unit:
+          type: string
+          example: cái
+        stock_quantity:
+          type: integer
+          example: 10
+          description: Số lượng tồn trong kho
+    EquipmentStock:
+      allOf:
+      - $ref: '#/components/schemas/Equipment'
+      - type: object
+        properties:
+          in_rooms:
+            type: integer
+            example: 5
+            description: Tổng số đang lắp trong các phòng
+          broken:
+            type: integer
+            example: 0
+            description: Số đang hỏng
+    Service:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Điện
+        unit:
+          type: string
+          example: kWh
+        unit_price:
+          type: number
+          example: 3500
+          description: Đơn giá (đồng)
+        type:
+          type: string
+          enum:
+          - METERED
+          - FIXED
+          example: METERED
+          description: 'METERED: tính theo chỉ số công tơ; FIXED: cố định hằng tháng'
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+          example: ACTIVE
+    ServiceInput:
+      type: object
+      required:
+      - name
+      - unit
+      - unit_price
+      - type
+      properties:
+        name:
+          type: string
+          example: Internet
+        unit:
+          type: string
+          example: tháng
+        unit_price:
+          type: number
+          minimum: 0
+          example: 100000
+        type:
+          type: string
+          enum:
+          - METERED
+          - FIXED
+          example: FIXED
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+          example: ACTIVE
+          description: Mặc định ACTIVE
+    Registration:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: PDK0001
+        tenant_id:
+          type: integer
+          example: 1
+        room_id:
+          type: integer
+          example: 1
+        num_occupants:
+          type: integer
+          example: 2
+        deposit_amount:
+          type: number
+          example: 2500000
+          description: Tiền đặt cọc
+        desired_start_date:
+          type: string
+          format: date
+          example: '2026-09-01'
+        note:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum:
+          - PENDING
+          - CONTRACTED
+          - CANCELLED
+          example: PENDING
+        created_by:
+          type: integer
+          example: 2
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+        tenant_name:
+          type: string
+          example: Trần Văn An
+        identity_number:
+          type: string
+          example: 001098012345
+        tenant_phone:
+          type: string
+          example: 0901000001
+        room_code:
+          type: string
+          example: P101
+        room_price:
+          type: number
+          example: 2500000
+          description: Số tiền (đồng)
+        created_by_name:
+          type: string
+          example: Nguyễn Thành Nam
+    Contract:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: HDTP0001
+        registration_id:
+          type: integer
+          example: 1
+          nullable: true
+        room_id:
+          type: integer
+          example: 1
+        tenant_id:
+          type: integer
+          example: 1
+        start_date:
+          type: string
+          format: date
+          example: '2026-09-01'
+        end_date:
+          type: string
+          format: date
+          example: '2027-08-31'
+        rent_price:
+          type: number
+          example: 2500000
+          description: Giá thuê chốt tại thời điểm lập hợp đồng
+        deposit_amount:
+          type: number
+          example: 2500000
+          description: Số tiền (đồng)
+        num_occupants:
+          type: integer
+          example: 2
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - ACTIVE
+          - ENDED
+          - CANCELLED
+          example: PENDING_APPROVAL
+        created_by:
+          type: integer
+          example: 1
+        approved_by:
+          type: integer
+          example: 1
+          nullable: true
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+        open_room_id:
+          type: integer
+          example: 1
+          description: Cột sinh tự động của DB, dùng để chặn 1 phòng có 2 hợp đồng mở
+          nullable: true
+        tenant_name:
+          type: string
+          example: Trần Văn An
+        identity_number:
+          type: string
+          example: 001098012345
+        tenant_phone:
+          type: string
+          example: 0901000001
+        room_code:
+          type: string
+          example: P101
+        registration_code:
+          type: string
+          example: PDK0001
+          nullable: true
+        created_by_name:
+          type: string
+          example: Nguyễn Thành Nam
+        approved_by_name:
+          type: string
+          example: Phạm Thị Hoa
+          nullable: true
+    ContractDetail:
+      allOf:
+      - $ref: '#/components/schemas/Contract'
+      - type: object
+        properties:
+          services:
+            type: array
+            items:
+              $ref: '#/components/schemas/Service'
+          invoices:
+            type: array
+            items:
+              allOf:
+              - $ref: '#/components/schemas/InvoiceBase'
+              - type: object
+                properties:
+                  paid:
+                    type: number
+                    example: 0
+                    description: Đã thanh toán
+          termination:
+            type: object
+            additionalProperties: true
+            description: Bản ghi trả phòng nếu có
+            nullable: true
+    MaintenanceRecord:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        room_id:
+          type: integer
+          example: 1
+        equipment_id:
+          type: integer
+          example: 1
+          nullable: true
+        source:
+          type: string
+          enum:
+          - PERIODIC
+          - TENANT_REPORT
+          example: TENANT_REPORT
+        description:
+          type: string
+          example: Quạt trần kêu to
+        cost:
+          type: number
+          example: 150000
+          description: Chi phí sửa
+        used_from_stock:
+          type: integer
+          example: 0
+          description: Số vật tư lấy từ kho
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - APPROVED
+          - REJECTED
+          - DONE
+          example: APPROVED
+        created_by:
+          type: integer
+          example: 1
+        approved_by:
+          type: integer
+          example: 1
+          nullable: true
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+        completed_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+          nullable: true
+        room_code:
+          type: string
+          example: P101
+        equipment_name:
+          type: string
+          example: Quạt trần
+          nullable: true
+        created_by_name:
+          type: string
+          example: Nguyễn Thành Nam
+        approved_by_name:
+          type: string
+          example: Phạm Thị Hoa
+          nullable: true
+    InvoiceBase:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: HD00001
+          description: HDxxxxx (hóa đơn tháng) hoặc TTxxxxx (tất toán)
+        contract_id:
+          type: integer
+          example: 1
+        type:
+          type: string
+          enum:
+          - MONTHLY
+          - SETTLEMENT
+          example: MONTHLY
+        period:
+          type: string
+          example: 2026-09
+          description: Kỳ YYYY-MM; null với hóa đơn tất toán hoặc hóa đơn đã hủy
+          nullable: true
+        issue_date:
+          type: string
+          format: date
+          example: '2026-09-01'
+        due_date:
+          type: string
+          format: date
+          example: '2026-09-11'
+        total_amount:
+          type: number
+          example: 3200000
+          description: Tổng tiền; âm nghĩa là cần hoàn cho khách
+        status:
+          type: string
+          enum:
+          - UNPAID
+          - PARTIAL
+          - PAID
+          - CANCELLED
+          example: UNPAID
+        created_by:
+          type: integer
+          example: 1
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+    Invoice:
+      allOf:
+      - $ref: '#/components/schemas/InvoiceBase'
+      - type: object
+        properties:
+          contract_code:
+            type: string
+            example: HDTP0001
+          room_code:
+            type: string
+            example: P101
+          tenant_name:
+            type: string
+            example: Trần Văn An
+          tenant_phone:
+            type: string
+            example: 0901000001
+          paid:
+            type: number
+            example: 0
+            description: Tổng đã thanh toán
+    InvoiceLine:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        invoice_id:
+          type: integer
+          example: 1
+        service_id:
+          type: integer
+          example: 1
+          nullable: true
+        description:
+          type: string
+          example: Điện (100 → 150 kWh)
+        old_index:
+          type: number
+          example: 100
+          nullable: true
+        new_index:
+          type: number
+          example: 150
+          nullable: true
+        quantity:
+          type: number
+          example: 50
+        unit_price:
+          type: number
+          example: 3500
+          description: Số tiền (đồng)
+        amount:
+          type: number
+          example: 175000
+          description: Thành tiền = quantity × unit_price (làm tròn)
+    Payment:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        invoice_id:
+          type: integer
+          example: 1
+        amount:
+          type: number
+          example: 1000000
+          description: Số tiền; âm = hoàn tiền cho khách
+        method:
+          type: string
+          enum:
+          - CASH
+          - BANK_TRANSFER
+          example: CASH
+        paid_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+        note:
+          type: string
+          nullable: true
+        received_by:
+          type: integer
+          example: 1
+        received_by_name:
+          type: string
+          example: Nguyễn Thành Nam
+    InvoiceDetail:
+      allOf:
+      - $ref: '#/components/schemas/Invoice'
+      - type: object
+        properties:
+          details:
+            type: array
+            items:
+              $ref: '#/components/schemas/InvoiceLine'
+          payments:
+            type: array
+            items:
+              $ref: '#/components/schemas/Payment'
+    Readings:
+      type: object
+      description: Chỉ số công tơ theo ID dịch vụ METERED đang ACTIVE (bắt buộc đủ tất cả). Khóa là service_id.
+      additionalProperties:
+        type: object
+        required:
+        - new_index
+        properties:
+          new_index:
+            type: number
+            description: Chỉ số mới, không nhỏ hơn chỉ số cũ
+          old_index:
+            type: number
+            description: Không bắt buộc, mặc định lấy chỉ số gần nhất đã lưu
+      example:
+        '1':
+          new_index: 150
+        '2':
+          new_index: 30
+    Termination:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        contract_id:
+          type: integer
+          example: 1
+        settlement_invoice_id:
+          type: integer
+          example: 1
+          nullable: true
+        move_out_date:
+          type: string
+          format: date
+          example: '2027-08-31'
+        equipment_note:
+          type: string
+          example: Hỏng 1 bóng đèn
+          nullable: true
+        damage_fee:
+          type: number
+          example: 0
+          description: Tiền bồi thường
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - APPROVED
+          - COMPLETED
+          - REJECTED
+          example: PENDING_APPROVAL
+        created_by:
+          type: integer
+          example: 1
+        approved_by:
+          type: integer
+          example: 1
+          nullable: true
+        created_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+        completed_at:
+          type: string
+          example: '2026-09-02 08:30:00'
+          description: Ngày giờ dạng YYYY-MM-DD HH:mm:ss (giờ Việt Nam, +07:00)
+          nullable: true
+        contract_code:
+          type: string
+          example: HDTP0001
+        deposit_amount:
+          type: number
+          example: 2500000
+          description: Số tiền (đồng)
+        rent_price:
+          type: number
+          example: 2500000
+          description: Số tiền (đồng)
+        room_code:
+          type: string
+          example: P101
+        tenant_name:
+          type: string
+          example: Trần Văn An
+        invoice_code:
+          type: string
+          example: TT00007
+          nullable: true
+        invoice_total:
+          type: number
+          example: 0
+          description: Số tiền (đồng)
+          nullable: true
+        invoice_status:
+          type: string
+          enum:
+          - UNPAID
+          - PARTIAL
+          - PAID
+          - CANCELLED
+          example: UNPAID
+          nullable: true
+        invoice_paid:
+          type: number
+          example: 0
+          description: Số tiền (đồng)
+        created_by_name:
+          type: string
+          example: Nguyễn Thành Nam
+        approved_by_name:
+          type: string
+          example: Phạm Thị Hoa
+          nullable: true
+    TerminationDetail:
+      allOf:
+      - $ref: '#/components/schemas/Termination'
+      - type: object
+        properties:
+          details:
+            type: array
+            items:
+              $ref: '#/components/schemas/InvoiceLine'
+    MeteredService:
+      allOf:
+      - $ref: '#/components/schemas/Service'
+      - type: object
+        properties:
+          old_index:
+            type: number
+            example: 100
+            description: Chỉ số gần nhất đã ghi cho phòng này (0 nếu chưa có)
+    ReportSummary:
+      type: object
+      properties:
+        month:
+          type: string
+          example: 2026-11
+        rooms:
+          type: object
+          properties:
+            total:
+              type: integer
+              example: 10
+            available:
+              type: integer
+              example: 4
+            occupied:
+              type: integer
+              example: 5
+            maintenance:
+              type: integer
+              example: 1
+        revenue_this_month:
+          type: number
+          example: 12000000
+          description: Số tiền (đồng)
+        debt:
+          type: object
+          properties:
+            count:
+              type: integer
+              example: 2
+            amount:
+              type: number
+              example: 4500000
+              description: Số tiền (đồng)
+        pending:
+          type: object
+          properties:
+            contracts:
+              type: integer
+              example: 1
+            maintenance:
+              type: integer
+              example: 1
+            terminations:
+              type: integer
+              example: 1
+            registrations:
+              type: integer
+              example: 1
+        expiring_contracts:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                example: 1
+              code:
+                type: string
+                example: HDTP0001
+              end_date:
+                type: string
+                format: date
+                example: '2026-12-15'
+              room_code:
+                type: string
+                example: P101
+              tenant_name:
+                type: string
+                example: Trần Văn An
+    ReportRevenue:
+      type: object
+      properties:
+        year:
+          type: integer
+          example: 2026
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month:
+                type: integer
+                example: 1
+                minimum: 1
+                maximum: 12
+              billed:
+                type: number
+                example: 0
+                description: Tổng tiền đã lập hóa đơn
+              collected:
+                type: number
+                example: 0
+                description: Tổng tiền thực thu
+              refund:
+                type: number
+                example: 0
+                description: Tổng tiền đã hoàn cho khách
+              maintenance_cost:
+                type: number
+                example: 0
+                description: Chi phí sửa chữa đã hoàn thành
+    ReportDebt:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: HD00001
+        period:
+          type: string
+          example: 2026-10
+          nullable: true
+        type:
+          type: string
+          enum:
+          - MONTHLY
+          - SETTLEMENT
+          example: MONTHLY
+        due_date:
+          type: string
+          format: date
+          example: '2026-11-11'
+        total_amount:
+          type: number
+          example: 3200000
+          description: Số tiền (đồng)
+        room_code:
+          type: string
+          example: P101
+        tenant_name:
+          type: string
+          example: Trần Văn An
+        phone:
+          type: string
+          example: 0901000001
+        paid:
+          type: number
+          example: 0
+          description: Số tiền (đồng)
+        remaining:
+          type: number
+          example: 3200000
+          description: Số tiền (đồng)
+        overdue_days:
+          type: integer
+          example: 16
+          description: Số ngày quá hạn (âm nếu chưa đến hạn)
+    ReportRoom:
+      type: object
+      properties:
+        room_code:
+          type: string
+          example: P101
+        status:
+          type: string
+          enum:
+          - AVAILABLE
+          - OCCUPIED
+          - MAINTENANCE
+          example: OCCUPIED
+        price:
+          type: number
+          example: 2500000
+          description: Số tiền (đồng)
+        tenant_name:
+          type: string
+          example: Trần Văn An
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          example: '2027-08-31'
+          nullable: true
+        equipment_count:
+          type: integer
+          example: 6
+        broken_count:
+          type: integer
+          example: 0
