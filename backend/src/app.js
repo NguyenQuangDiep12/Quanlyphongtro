@@ -3,6 +3,9 @@ const express = require('express');
 const { authenticate } = require('./middleware/auth');
 const { translateDbError } = require('./utils/http');
 const { query } = require('./db');
+const fs = require('fs');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yaml');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -25,6 +28,12 @@ app.get('/api/health', async (req, res) => {
     res.status(503).json({ status: 'error', db: err.message });
   }
 });
+
+const openapi = YAML.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.yaml'), 'utf8'));
+app.get('/api-docs.json', (req, res) => res.json(openapi));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openapi, {
+  swaggerOptions: { persistAuthorization: true },
+}));
 
 app.use('/api/auth', require('./routes/auth'));
 
