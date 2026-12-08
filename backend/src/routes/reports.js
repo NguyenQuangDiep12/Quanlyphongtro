@@ -1,22 +1,13 @@
-// Báo cáo, thống kê (Chức năng 4)
+// Financial and operational reporting.
 const router = require('express').Router();
 const { query, queryOne } = require('../db');
-const { wrap, today } = require('../utils/http');
+const { wrap, today, notFound } = require('../utils/http');
+const { ownerOnly } = require('../middleware/auth');
 
-// Số liệu tổng quan cho trang chủ
 router.get('/summary', wrap(async (req, res) => {
   const month = today().slice(0, 7);
   const rooms = await query('SELECT status, COUNT(*) AS n FROM rooms GROUP BY status');
-  const byStatus = Object.fromEntries(rooms.map((r) => [r.status, r.n]));
-  const revenue = await queryOne(
-    "SELECT COALESCE(SUM(amount),0) AS v FROM payments WHERE amount > 0 AND DATE_FORMAT(paid_at, '%Y-%m') = ?",
-    [month],
-  );
-  const debt = await queryOne(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(i.total_amount - COALESCE(p.paid,0)),0) AS v
-       FROM invoices i LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p ON p.invoice_id = i.id
-      WHERE i.status IN ('UNPAID','PARTIAL') AND i.total_amount > 0`,
-  );
+  const byStatus = Object.fromEntries(rooms.map((r) => [r.status, Number(r.n)]));
   const pending = await queryOne(
     `SELECT (SELECT COUNT(*) FROM contracts WHERE status = 'PENDING_APPROVAL') AS contracts,
             (SELECT COUNT(*) FROM maintenance_records WHERE status = 'PENDING_APPROVAL') AS maintenance,
@@ -28,80 +19,101 @@ router.get('/summary', wrap(async (req, res) => {
        FROM contracts c JOIN rooms r ON r.id = c.room_id JOIN tenants t ON t.id = c.tenant_id
       WHERE c.status = 'ACTIVE' AND c.end_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) ORDER BY c.end_date`,
   );
-  res.json({
+  const response = {
     month,
     rooms: {
-      total: rooms.reduce((s, r) => s + r.n, 0),
-      available: byStatus.AVAILABLE || 0,
-      occupied: byStatus.OCCUPIED || 0,
-      maintenance: byStatus.MAINTENANCE || 0,
+      total: rooms.reduce((s, r) => s + Number(r.n), 0), available: byStatus.AVAILABLE || 0,
+      occupied: byStatus.OCCUPIED || 0, maintenance: byStatus.MAINTENANCE || 0,
     },
-    revenue_this_month: revenue.v,
-    debt: { count: debt.n, amount: debt.v },
-    pending,
-    expiring_contracts: expiring,
-  });
+    pending, expiring_contracts: expiring,
+  };
+  if (req.user.role === 'OWNER') {
+    const revenue = await queryOne(
+      `SELECT COALESCE(SUM(p.amount),0) AS v FROM payments p JOIN invoices i ON i.id = p.invoice_id
+        WHERE p.amount > 0 AND i.status <> 'CANCELLED' AND DATE_FORMAT(p.paid_at, '%Y-%m') = ?`, [month]);
+    const debt = await queryOne(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(GREATEST(i.total_amount - COALESCE(p.paid,0),0)),0) AS v
+         FROM invoices i LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p ON p.invoice_id = i.id
+        WHERE i.status <> 'CANCELLED' AND i.total_amount > COALESCE(p.paid,0) AND i.total_amount > 0`);
+    response.revenue_this_month = Number(revenue.v);
+    response.debt = { count: Number(debt.n), amount: Number(debt.v) };
+  }
+  res.json(response);
 }));
 
-// Doanh thu theo tháng trong năm: số tiền lập hóa đơn và số tiền thực thu
-router.get('/revenue', wrap(async (req, res) => {
+// Invoice issuance follows issue_date; cash movements follow payment date.
+router.get('/revenue', ownerOnly, wrap(async (req, res) => {
   const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : today().slice(0, 4);
   const billed = await query(
-    `SELECT MONTH(issue_date) AS m, SUM(GREATEST(total_amount,0)) AS v FROM invoices
-      WHERE status <> 'CANCELLED' AND YEAR(issue_date) = ? GROUP BY MONTH(issue_date)`,
-    [year],
-  );
-  const collected = await query(
-    `SELECT MONTH(paid_at) AS m, SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS v,
-            SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) AS refund
-       FROM payments WHERE YEAR(paid_at) = ? GROUP BY MONTH(paid_at)`,
-    [year],
-  );
+    `SELECT MONTH(issue_date) AS m, SUM(total_amount) AS v FROM invoices
+      WHERE status <> 'CANCELLED' AND YEAR(issue_date) = ? GROUP BY MONTH(issue_date)`, [year]);
+  const cash = await query(
+    `SELECT MONTH(p.paid_at) AS m,
+            SUM(CASE WHEN p.amount > 0 THEN p.amount ELSE 0 END) AS collected,
+            SUM(CASE WHEN p.amount < 0 THEN -p.amount ELSE 0 END) AS refund
+       FROM payments p JOIN invoices i ON i.id = p.invoice_id
+      WHERE i.status <> 'CANCELLED' AND YEAR(p.paid_at) = ? GROUP BY MONTH(p.paid_at)`, [year]);
   const maintenance = await query(
-    `SELECT MONTH(completed_at) AS m, SUM(cost) AS v FROM maintenance_records
-      WHERE status = 'DONE' AND YEAR(completed_at) = ? GROUP BY MONTH(completed_at)`,
-    [year],
-  );
-  const pick = (rows, m, key = 'v') => Number((rows.find((r) => r.m === m) || {})[key] || 0);
+    `SELECT MONTH(completed_at) AS m, SUM(actual_cost) AS v, COUNT(actual_cost) AS entries FROM maintenance_records
+      WHERE status = 'DONE' AND actual_cost IS NOT NULL AND YEAR(completed_at) = ? GROUP BY MONTH(completed_at)`, [year]);
+  const pick = (rows, month, key = 'v') => Number((rows.find((r) => Number(r.m) === month) || {})[key] || 0);
   const months = Array.from({ length: 12 }, (_, i) => {
     const m = i + 1;
-    return {
-      month: m,
-      billed: pick(billed, m),
-      collected: pick(collected, m),
-      refund: pick(collected, m, 'refund'),
-      maintenance_cost: pick(maintenance, m),
-    };
+    const monthBilled = pick(billed, m);
+    const collected = pick(cash, m, 'collected');
+    const refund = pick(cash, m, 'refund');
+    const maintenance_cost = pick(maintenance, m);
+    const maintenance_cost_entries = pick(maintenance, m, 'entries');
+    return { month: m, billed: monthBilled, collected, refund, maintenance_cost, maintenance_cost_entries, net: collected - refund - maintenance_cost };
   });
-  res.json({ year: Number(year), months });
+  const totals = months.reduce((sum, m) => ({
+    billed: sum.billed + m.billed, collected: sum.collected + m.collected,
+    refund: sum.refund + m.refund, maintenance_cost: sum.maintenance_cost + m.maintenance_cost,
+    net: sum.net + m.net,
+  }), { billed: 0, collected: 0, refund: 0, maintenance_cost: 0, net: 0 });
+  res.json({ year: Number(year), months, totals });
 }));
 
-// Công nợ: hóa đơn chưa thanh toán đủ
-router.get('/debts', wrap(async (req, res) => {
+router.get('/debts', ownerOnly, wrap(async (req, res) => {
   res.json(await query(
-    `SELECT i.id, i.code, i.period, i.type, i.due_date, i.total_amount, r.room_code, t.full_name AS tenant_name, t.phone,
-            COALESCE(p.paid,0) AS paid, i.total_amount - COALESCE(p.paid,0) AS remaining,
-            DATEDIFF(CURDATE(), i.due_date) AS overdue_days
-       FROM invoices i
-       JOIN contracts c ON c.id = i.contract_id JOIN rooms r ON r.id = c.room_id JOIN tenants t ON t.id = c.tenant_id
+    `SELECT i.id, i.code, i.period, i.type, i.issue_date, i.due_date, i.status AS invoice_status,
+            i.total_amount, r.id AS room_id, r.room_code, t.full_name AS tenant_name, t.phone,
+            COALESCE(p.paid,0) AS paid,
+            GREATEST(i.total_amount - COALESCE(p.paid,0),0) AS remaining,
+            CASE WHEN i.total_amount <= COALESCE(p.paid,0) THEN 'PAID'
+                 WHEN i.due_date < CURDATE() THEN 'OVERDUE'
+                 WHEN i.due_date = CURDATE() THEN 'DUE'
+                 ELSE 'NOT_DUE' END AS receivable_status
+       FROM invoices i JOIN contracts c ON c.id = i.contract_id
+       JOIN rooms r ON r.id = c.room_id JOIN tenants t ON t.id = c.tenant_id
        LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p ON p.invoice_id = i.id
-      WHERE i.status IN ('UNPAID','PARTIAL') AND i.total_amount > 0
-      ORDER BY i.due_date`,
+      WHERE i.status <> 'CANCELLED' AND i.total_amount > 0
+      ORDER BY CASE WHEN i.total_amount <= COALESCE(p.paid,0) THEN 3 WHEN i.due_date < CURDATE() THEN 1 WHEN i.due_date = CURDATE() THEN 2 ELSE 0 END, i.due_date`,
   ));
 }));
 
-// Tình trạng phòng và cơ sở vật chất
 router.get('/rooms', wrap(async (req, res) => {
   res.json(await query(
-    `SELECT r.room_code, r.status, r.price, t.full_name AS tenant_name, c.end_date,
-            COALESCE(SUM(re.quantity),0) AS equipment_count,
-            COALESCE(SUM(CASE WHEN re.condition = 'BROKEN' THEN re.quantity END),0) AS broken_count
-       FROM rooms r
-       LEFT JOIN contracts c ON c.open_room_id = r.id
+    `SELECT r.id, r.room_code, r.status, r.price, t.full_name AS tenant_name, c.end_date,
+            COALESCE(SUM(CASE WHEN re.condition IN ('GOOD','BROKEN','UNREPAIRABLE') THEN re.quantity ELSE 0 END),0) AS equipment_count,
+            COALESCE(SUM(CASE WHEN re.condition IN ('BROKEN','UNREPAIRABLE') THEN re.quantity ELSE 0 END),0) AS broken_count
+       FROM rooms r LEFT JOIN contracts c ON c.open_room_id = r.id
        LEFT JOIN tenants t ON t.id = c.tenant_id
        LEFT JOIN room_equipments re ON re.room_id = r.id
       GROUP BY r.id, t.full_name, c.end_date ORDER BY r.room_code`,
   ));
+}));
+
+router.get('/rooms/:id/equipments', wrap(async (req, res) => {
+  const room = await queryOne('SELECT id FROM rooms WHERE id = ?', [req.params.id]);
+  if (!room) throw notFound('Không tìm thấy phòng');
+  res.json(await query(
+    `SELECT re.id, re.equipment_id, e.name, e.unit, re.quantity, re.condition, re.installed_at,
+            m.id AS maintenance_ticket_id, m.status AS maintenance_status, m.description AS maintenance_description
+       FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
+       LEFT JOIN maintenance_records m ON m.room_equipment_id = re.id AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS')
+      WHERE re.room_id = ? AND re.condition IN ('GOOD','BROKEN','UNREPAIRABLE')
+      ORDER BY (re.condition IN ('BROKEN','UNREPAIRABLE')) DESC, e.name, re.id`, [room.id]));
 }));
 
 module.exports = router;

@@ -4,8 +4,8 @@
 -- Lưu ý: TiDB mặc định bỏ qua CHECK, nên backend cũng kiểm tra lại
 -- toàn bộ các quy tắc này ở tầng nghiệp vụ.
 -- =====================================================================
-DROP TABLE IF EXISTS terminations, payments, invoice_details, invoices,
-  contract_services, contracts, registrations, services,
+DROP TABLE IF EXISTS termination_equipment_checks, terminations, payments, invoice_details, invoices, equipment_disposals,
+  contract_services, contract_extensions, contracts, registrations, services,
   maintenance_records, room_equipments, equipments, rooms, tenants, users;
 
 -- 1. Người dùng hệ thống: Chủ trọ (OWNER) và Nhân viên (STAFF)
@@ -70,11 +70,16 @@ CREATE TABLE room_equipments (
   room_id      INT NOT NULL,
   equipment_id INT NOT NULL,
   quantity     INT NOT NULL DEFAULT 1,
-  `condition`  ENUM('GOOD','BROKEN') NOT NULL DEFAULT 'GOOD',
-  UNIQUE (room_id, equipment_id),
+  `condition`  ENUM('GOOD','BROKEN','UNREPAIRABLE','REMOVED','DISPOSED') NOT NULL DEFAULT 'GOOD',
+  installed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  unrepairable_reason VARCHAR(500),
+  removed_at DATETIME,
+  removed_by INT,
   CHECK (quantity > 0),
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
-  FOREIGN KEY (equipment_id) REFERENCES equipments(id)
+  FOREIGN KEY (equipment_id) REFERENCES equipments(id),
+  FOREIGN KEY (removed_by) REFERENCES users(id),
+  INDEX idx_room_equipment_current (room_id, equipment_id, `condition`)
 );
 
 -- 6. Phiếu sửa chữa thiết bị (kiểm tra định kỳ hoặc khách báo hỏng)
@@ -86,17 +91,46 @@ CREATE TABLE maintenance_records (
   description  VARCHAR(500) NOT NULL,
   cost         DECIMAL(12,0) NOT NULL DEFAULT 0,
   used_from_stock INT NOT NULL DEFAULT 0,
-  status       ENUM('PENDING_APPROVAL','APPROVED','REJECTED','DONE') NOT NULL,
+  status       ENUM('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS','REJECTED','DONE','UNREPAIRABLE') NOT NULL,
   created_by   INT NOT NULL,
+  room_equipment_id INT,
+  reporter_id  INT,
+  severity     ENUM('LOW','MEDIUM','HIGH'),
+  rejection_reason VARCHAR(500),
+  actual_cost DECIMAL(12,0),
   approved_by  INT,
   created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reported_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at DATETIME,
   CHECK (cost >= 0),
+  CHECK (actual_cost IS NULL OR actual_cost >= 0),
   CHECK (used_from_stock >= 0),
   FOREIGN KEY (room_id) REFERENCES rooms(id),
+  FOREIGN KEY (room_equipment_id) REFERENCES room_equipments(id),
   FOREIGN KEY (equipment_id) REFERENCES equipments(id),
   FOREIGN KEY (created_by) REFERENCES users(id),
+  FOREIGN KEY (reporter_id) REFERENCES users(id),
   FOREIGN KEY (approved_by) REFERENCES users(id)
+);
+CREATE INDEX idx_maintenance_equipment_status ON maintenance_records (room_id, equipment_id, status);
+CREATE INDEX idx_maintenance_reported_at ON maintenance_records (reported_at);
+
+CREATE TABLE equipment_disposals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  room_equipment_id INT NOT NULL UNIQUE,
+  reason VARCHAR(500) NOT NULL,
+  disposal_type ENUM('SOLD','SCRAPPED','DISCARDED') NOT NULL,
+  disposal_date DATE NOT NULL,
+  disposal_value DECIMAL(12,0),
+  status ENUM('PENDING_APPROVAL','APPROVED') NOT NULL DEFAULT 'PENDING_APPROVAL',
+  approved_by INT,
+  created_by INT NOT NULL,
+  note VARCHAR(500),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (room_equipment_id) REFERENCES room_equipments(id),
+  FOREIGN KEY (approved_by) REFERENCES users(id),
+  FOREIGN KEY (created_by) REFERENCES users(id),
+  CHECK (disposal_value IS NULL OR disposal_value >= 0)
 );
 
 -- 7. Dịch vụ (điện, nước, internet, cáp TV...)
@@ -118,6 +152,8 @@ CREATE TABLE registrations (
   room_id            INT NOT NULL,
   num_occupants      INT NOT NULL DEFAULT 1,
   deposit_amount     DECIMAL(12,0) NOT NULL,
+  deposit_paid_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deposit_received_by INT,
   desired_start_date DATE NOT NULL,
   note               VARCHAR(500),
   status             ENUM('PENDING','CONTRACTED','CANCELLED') NOT NULL DEFAULT 'PENDING',
@@ -127,7 +163,8 @@ CREATE TABLE registrations (
   CHECK (num_occupants >= 1),
   FOREIGN KEY (tenant_id) REFERENCES tenants(id),
   FOREIGN KEY (room_id) REFERENCES rooms(id),
-  FOREIGN KEY (created_by) REFERENCES users(id)
+  FOREIGN KEY (created_by) REFERENCES users(id),
+  FOREIGN KEY (deposit_received_by) REFERENCES users(id)
 );
 
 -- 9. Hợp đồng thuê phòng
@@ -156,6 +193,21 @@ CREATE TABLE contracts (
   FOREIGN KEY (tenant_id) REFERENCES tenants(id),
   FOREIGN KEY (created_by) REFERENCES users(id),
   FOREIGN KEY (approved_by) REFERENCES users(id)
+);
+
+CREATE TABLE contract_extensions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  contract_id INT NOT NULL,
+  old_end_date DATE NOT NULL,
+  new_end_date DATE NOT NULL,
+  old_rent_price DECIMAL(12,0) NOT NULL,
+  new_rent_price DECIMAL(12,0) NOT NULL,
+  changed_by INT NOT NULL,
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (new_end_date > old_end_date),
+  CHECK (old_rent_price >= 0 AND new_rent_price >= 0),
+  FOREIGN KEY (contract_id) REFERENCES contracts(id),
+  FOREIGN KEY (changed_by) REFERENCES users(id)
 );
 
 -- 10. Dịch vụ cố định mà hợp đồng đăng ký sử dụng (Internet, cáp TV...)
@@ -235,6 +287,20 @@ CREATE TABLE terminations (
   FOREIGN KEY (settlement_invoice_id) REFERENCES invoices(id),
   FOREIGN KEY (created_by) REFERENCES users(id),
   FOREIGN KEY (approved_by) REFERENCES users(id)
+);
+
+CREATE TABLE termination_equipment_checks (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  termination_id INT NOT NULL,
+  room_equipment_id INT NOT NULL,
+  condition_at_check ENUM('GOOD','BROKEN','UNREPAIRABLE') NOT NULL,
+  notes VARCHAR(500),
+  checked_by INT NOT NULL,
+  checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_termination_equipment_check (termination_id, room_equipment_id),
+  FOREIGN KEY (termination_id) REFERENCES terminations(id),
+  FOREIGN KEY (room_equipment_id) REFERENCES room_equipments(id),
+  FOREIGN KEY (checked_by) REFERENCES users(id)
 );
 
 CREATE INDEX idx_invoices_status ON invoices(status);

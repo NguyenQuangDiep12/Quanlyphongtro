@@ -1,15 +1,17 @@
 // Phiếu đăng ký thuê phòng (Chức năng 1 - bước đặt cọc)
 const router = require('express').Router();
 const { query, queryOne, transaction } = require('../db');
-const { wrap, requireFields, toNumber, requireDate, badRequest, notFound, conflict } = require('../utils/http');
+const { wrap, requireFields, toNumber, requireDate, badRequest, notFound, conflict, today } = require('../utils/http');
 const billing = require('../services/billing');
 
 const SELECT = `SELECT g.*, t.full_name AS tenant_name, t.identity_number, t.phone AS tenant_phone,
-                       r.room_code, r.price AS room_price, u.full_name AS created_by_name
+                       r.room_code, r.price AS room_price, u.full_name AS created_by_name,
+                       g.deposit_paid_at, receiver.full_name AS deposit_received_by_name
                   FROM registrations g
                   JOIN tenants t ON t.id = g.tenant_id
                   JOIN rooms r ON r.id = g.room_id
-                  JOIN users u ON u.id = g.created_by`;
+                  JOIN users u ON u.id = g.created_by
+                  LEFT JOIN users receiver ON receiver.id = g.deposit_received_by`;
 
 router.get('/', wrap(async (req, res) => {
   const params = [];
@@ -29,6 +31,7 @@ router.post('/', wrap(async (req, res) => {
   const b = req.body;
   requireFields(b, ['tenant_id', 'room_id', 'desired_start_date']);
   requireDate(b.desired_start_date, 'Ngày dự kiến vào ở');
+  const depositDate = b.deposit_paid_at ? requireDate(b.deposit_paid_at, 'Ngày nhận cọc') : today();
   const people = toNumber(b.num_occupants ?? 1, 'Số người ở', { min: 1, integer: true });
 
   const id = await transaction(async (conn) => {
@@ -48,9 +51,9 @@ router.post('/', wrap(async (req, res) => {
     // Mặc định tiền cọc bằng 1 tháng tiền phòng
     const deposit = b.deposit_amount === undefined || b.deposit_amount === '' ? room.price : toNumber(b.deposit_amount, 'Tiền cọc');
     const [r] = await conn.query(
-      `INSERT INTO registrations (code, tenant_id, room_id, num_occupants, deposit_amount, desired_start_date, note, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [billing.tempCode(), tenant.id, room.id, people, deposit, b.desired_start_date, b.note || null, req.user.id],
+      `INSERT INTO registrations (code, tenant_id, room_id, num_occupants, deposit_amount, deposit_paid_at, deposit_received_by, desired_start_date, note, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [billing.tempCode(), tenant.id, room.id, people, deposit, `${depositDate} 00:00:00`, req.user.id, b.desired_start_date, b.note || null, req.user.id],
     );
     await billing.assignCode(conn, 'registrations', r.insertId, 'PDK');
     return r.insertId;

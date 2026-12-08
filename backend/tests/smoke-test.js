@@ -31,6 +31,10 @@ async function login(username) {
   const staff = await login('nhanvien1');
   check('Đăng nhập chủ trọ và nhân viên', owner && staff);
   check('Nhân viên không được sửa bảng giá', (await call(staff, 'PUT', '/services/1', { name: 'Điện', unit: 'kWh', unit_price: 1, type: 'METERED' })).status === 403);
+  check('STAFF bị chặn API báo cáo doanh thu', (await call(staff, 'GET', '/reports/revenue')).status === 403);
+  check('STAFF bị chặn API công nợ toàn hệ thống', (await call(staff, 'GET', '/reports/debts')).status === 403);
+  const staffSummary = (await call(staff, 'GET', '/reports/summary')).data;
+  check('Tổng quan STAFF không trả số liệu tài chính', !('debt' in staffSummary) && !('revenue_this_month' in staffSummary));
 
   console.log('2. Tiếp nhận khách thuê (CN1)');
   const rooms = (await call(staff, 'GET', '/rooms?status=AVAILABLE')).data;
@@ -61,16 +65,20 @@ async function login(username) {
   check('Lập hóa đơn tháng đúng tổng tiền', inv.total === expected, `${inv.total} != ${expected}`);
   check('Không lập trùng kỳ', (await call(staff, 'POST', '/invoices', { contract_id: contract.id, period: '2026-11', readings })).status === 409);
   check('Thu vượt số nợ bị từ chối', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total + 1 })).status === 400);
-  const p1 = (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: 1000000 })).data;
-  check('Thanh toán một phần -> PARTIAL', p1.status === 'PARTIAL', JSON.stringify(p1));
+  check('Thanh toán một phần bị từ chối', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: 1000000 })).status === 400);
+  const p1 = await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total, method: 'BANK_TRANSFER' });
+  check('Thanh toán đủ một lần -> PAID', p1.status === 201 && p1.data.status === 'PAID', JSON.stringify(p1.data));
+  check('Không ghi nhận giao dịch lần hai', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total })).status === 409);
 
   console.log('4. Trả phòng (CN3)');
-  check('Còn nợ thì không cho trả phòng', (await call(staff, 'POST', '/terminations', { contract_id: contract.id, move_out_date: '2026-11-30', readings })).status === 409);
-  const p2 = (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: p1.remaining, method: 'BANK_TRANSFER' })).data;
-  check('Thanh toán đủ -> PAID', p2.status === 'PAID');
+  const termPrep = (await call(staff, 'GET', `/terminations/prepare?contract_id=${contract.id}`)).data;
+  const equipment_checks = termPrep.equipments.map((e) => ({
+    room_equipment_id: e.room_equipment_id, condition_at_check: e.condition,
+    notes: e.condition === 'GOOD' ? '' : 'Đã ghi nhận hiện trạng',
+  }));
   const tm = (await call(staff, 'POST', '/terminations', {
     contract_id: contract.id, move_out_date: '2026-11-30', damage_fee: 200000, equipment_note: 'Vỡ bóng đèn',
-    readings: { 1: { new_index: 60 }, 2: { new_index: 4 } },
+    readings: { 1: { new_index: 60 }, 2: { new_index: 4 } }, equipment_checks,
   })).data;
   const tmExpected = 10 * 3000 + 1 * 10000 + 200000 - room.price;
   check('Lập hóa đơn tất toán (trừ cọc)', tm.invoice_total === tmExpected, `${tm.invoice_total} != ${tmExpected}`);
@@ -87,15 +95,15 @@ async function login(username) {
   check('Chưa duyệt không hoàn thành được', (await call(staff, 'POST', `/maintenance/${big.id}/complete`)).status === 409);
   await call(owner, 'POST', `/maintenance/${big.id}/approve`);
   const stockBefore = (await call(staff, 'GET', '/equipments')).data.find((e) => e.id === 2).stock_quantity;
-  check('Hoàn thành sửa chữa', (await call(staff, 'POST', `/maintenance/${big.id}/complete`)).status === 200);
+  check('Hoàn thành sửa chữa và ghi chi thực tế', (await call(staff, 'POST', `/maintenance/${big.id}/complete`, { actual_cost: 1800000 })).status === 200);
   const stockAfter = (await call(staff, 'GET', '/equipments')).data.find((e) => e.id === 2).stock_quantity;
   check('Kho thiết bị bị trừ 1', stockAfter === stockBefore - 1);
 
   console.log('6. Báo cáo (CN4)');
   const sum = (await call(owner, 'GET', '/reports/summary')).data;
   check('Báo cáo tổng quan', sum.rooms && sum.rooms.total >= 12);
-  const rev = (await call(owner, 'GET', '/reports/revenue?year=2026')).data;
-  check('Báo cáo doanh thu 12 tháng', rev.months.length === 12 && rev.months[10].collected > 0);
+  const rev = (await call(owner, 'GET', `/reports/revenue?year=${new Date().getFullYear()}`)).data;
+  check('OWNER xem báo cáo dòng tiền đủ 12 tháng', rev.months.length === 12 && rev.totals && Number.isFinite(rev.totals.net));
   check('Báo cáo công nợ', Array.isArray((await call(owner, 'GET', '/reports/debts')).data));
 
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);

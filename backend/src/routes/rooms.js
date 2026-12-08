@@ -27,9 +27,14 @@ router.get('/:id', wrap(async (req, res) => {
   const room = await queryOne('SELECT * FROM rooms WHERE id = ?', [req.params.id]);
   if (!room) throw notFound('Không tìm thấy phòng');
   room.equipments = await query(
-    `SELECT re.id, re.equipment_id, e.name, e.unit, re.quantity, re.condition
+    `SELECT re.id, re.equipment_id, e.name, e.unit, re.quantity, re.condition, re.installed_at,
+            re.unrepairable_reason, re.removed_at, re.removed_by,
+            (SELECT m.id FROM maintenance_records m WHERE m.room_equipment_id = re.id
+              AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') ORDER BY m.id DESC LIMIT 1) AS maintenance_ticket_id,
+            (SELECT m.status FROM maintenance_records m WHERE m.room_equipment_id = re.id
+              AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') ORDER BY m.id DESC LIMIT 1) AS maintenance_status
        FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
-      WHERE re.room_id = ? ORDER BY e.name`,
+      WHERE re.room_id = ? AND re.condition IN ('GOOD','BROKEN','UNREPAIRABLE') ORDER BY e.name`,
     [room.id],
   );
   room.current_contract = await queryOne(
@@ -42,6 +47,21 @@ router.get('/:id', wrap(async (req, res) => {
        FROM contracts c JOIN tenants t ON t.id = c.tenant_id WHERE c.room_id = ? ORDER BY c.start_date DESC`,
     [room.id],
   );
+  room.equipment_history = await query(
+    `SELECT re.id, re.equipment_id, e.name AS equipment_name, re.quantity, re.condition, re.unrepairable_reason,
+            re.installed_at, re.removed_at, remover.full_name AS removed_by_name,
+            d.id AS disposal_id, d.reason AS disposal_reason, d.disposal_type, d.disposal_date,
+            d.disposal_value, d.status AS disposal_status
+       FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
+       LEFT JOIN users remover ON remover.id = re.removed_by
+       LEFT JOIN equipment_disposals d ON d.room_equipment_id = re.id
+      WHERE re.room_id = ? AND re.condition IN ('REMOVED','DISPOSED') ORDER BY re.removed_at DESC`, [room.id]);
+  room.maintenance_history = await query(
+    `SELECT m.id, m.equipment_id, e.name AS equipment_name, m.description, m.severity, m.cost,
+            m.status, m.reported_at, m.completed_at, m.rejection_reason, re.unrepairable_reason
+       FROM maintenance_records m LEFT JOIN equipments e ON e.id = m.equipment_id
+       LEFT JOIN room_equipments re ON re.id = m.room_equipment_id
+      WHERE m.room_id = ? ORDER BY m.reported_at DESC`, [room.id]);
   res.json(room);
 }));
 
@@ -115,11 +135,8 @@ router.post('/:id/equipments', wrap(async (req, res) => {
     if (!eq) throw notFound('Không tìm thấy thiết bị');
     if (eq.stock_quantity < qty) throw badRequest(`Kho chỉ còn ${eq.stock_quantity} ${eq.unit} ${eq.name}`);
     await conn.query('UPDATE equipments SET stock_quantity = stock_quantity - ? WHERE id = ?', [qty, eq.id]);
-    await conn.query(
-      `INSERT INTO room_equipments (room_id, equipment_id, quantity) VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)`,
-      [req.params.id, eq.id, qty],
-    );
+    const units = Array.from({ length: qty }, () => [req.params.id, eq.id, 1, 'GOOD']);
+    await conn.query('INSERT INTO room_equipments (room_id, equipment_id, quantity, `condition`) VALUES ?', [units]);
   });
   res.status(201).json({ message: 'Đã lắp thiết bị vào phòng' });
 }));
@@ -127,20 +144,43 @@ router.post('/:id/equipments', wrap(async (req, res) => {
 // PATCH /api/rooms/:id/equipments/:reId { condition }
 router.patch('/:id/equipments/:reId', wrap(async (req, res) => {
   const cond = oneOf(req.body.condition, ['GOOD', 'BROKEN'], 'Tình trạng');
-  const r = await query('UPDATE room_equipments SET `condition` = ? WHERE id = ? AND room_id = ?', [cond, req.params.reId, req.params.id]);
-  if (!r.affectedRows) throw notFound();
+  await transaction(async (conn) => {
+    const [[equipment]] = await conn.query('SELECT * FROM room_equipments WHERE id = ? AND room_id = ? FOR UPDATE', [req.params.reId, req.params.id]);
+    if (!equipment) throw notFound();
+    if (!['GOOD', 'BROKEN'].includes(equipment.condition)) throw conflict('Tình trạng thiết bị chỉ được thay đổi trong kho hoặc khi chưa tháo');
+    if (cond === 'GOOD') {
+      const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [equipment.id]);
+      if (ticket) throw conflict('Thiết bị có phiếu sửa chữa chưa hoàn tất');
+    }
+    await conn.query('UPDATE room_equipments SET `condition` = ? WHERE id = ?', [cond, equipment.id]);
+  });
   res.json({ message: 'Đã cập nhật tình trạng thiết bị' });
+}));
+
+router.post('/:id/equipments/:reId/unrepairable', ownerOnly, wrap(async (req, res) => {
+  const reason = String(req.body.reason || '').trim();
+  if (!reason || reason.length > 500) throw badRequest('Lý do không thể sửa là bắt buộc (tối đa 500 ký tự)');
+  await transaction(async (conn) => {
+    const [[item]] = await conn.query("SELECT * FROM room_equipments WHERE id = ? AND room_id = ? AND `condition` = 'BROKEN' FOR UPDATE", [req.params.reId, req.params.id]);
+    if (!item) throw conflict('Chỉ thiết bị đang hỏng mới được xác nhận không thể sửa');
+    const [tickets] = await conn.query(
+      "SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') FOR UPDATE", [item.id]);
+    await conn.query("UPDATE room_equipments SET `condition` = 'UNREPAIRABLE', unrepairable_reason = ? WHERE id = ?", [reason, item.id]);
+    if (tickets.length) await conn.query("UPDATE maintenance_records SET status = 'UNREPAIRABLE' WHERE id IN (?)", [tickets.map((ticket) => ticket.id)]);
+  });
+  res.json({ message: 'Đã xác nhận thiết bị không thể sửa chữa' });
 }));
 
 // DELETE /api/rooms/:id/equipments/:reId - tháo thiết bị, còn tốt thì trả về kho
 router.delete('/:id/equipments/:reId', wrap(async (req, res) => {
   await transaction(async (conn) => {
-    const [[re]] = await conn.query('SELECT * FROM room_equipments WHERE id = ? AND room_id = ?', [req.params.reId, req.params.id]);
+    const [[re]] = await conn.query('SELECT * FROM room_equipments WHERE id = ? AND room_id = ? FOR UPDATE', [req.params.reId, req.params.id]);
     if (!re) throw notFound();
-    if (re.condition === 'GOOD') {
-      await conn.query('UPDATE equipments SET stock_quantity = stock_quantity + ? WHERE id = ?', [re.quantity, re.equipment_id]);
-    }
-    await conn.query('DELETE FROM room_equipments WHERE id = ?', [re.id]);
+    const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [re.id]);
+    if (ticket) throw conflict('Không thể tháo thiết bị đang có phiếu sửa chữa chưa hoàn tất');
+    if (re.condition === 'GOOD') await conn.query('UPDATE equipments SET stock_quantity = stock_quantity + ? WHERE id = ?', [re.quantity, re.equipment_id]);
+    else if (re.condition !== 'UNREPAIRABLE') throw conflict('Chỉ tháo thiết bị còn tốt hoặc đã xác nhận không thể sửa');
+    await conn.query("UPDATE room_equipments SET `condition` = 'REMOVED', removed_at = NOW(), removed_by = ? WHERE id = ?", [req.user.id, re.id]);
   });
   res.json({ message: 'Đã tháo thiết bị khỏi phòng' });
 }));

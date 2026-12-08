@@ -127,9 +127,10 @@ router.post('/:id/payments', wrap(async (req, res) => {
     if (inv.status === 'CANCELLED') throw conflict('Hóa đơn đã bị hủy');
     if (inv.status === 'PAID') throw conflict('Hóa đơn đã được thanh toán đủ');
     const [[{ paid }]] = await conn.query('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE invoice_id = ?', [inv.id]);
+    if (Number(paid) !== 0) throw conflict('Hóa đơn đã có giao dịch; không hỗ trợ thanh toán nhiều lần');
     const remaining = Number(inv.total_amount) - Number(paid);
-    if (remaining > 0 && (amount <= 0 || amount > remaining)) {
-      throw badRequest(`Số tiền phải lớn hơn 0 và không vượt quá số còn nợ (${remaining.toLocaleString('vi-VN')} đ)`);
+    if (remaining > 0 && amount !== remaining) {
+      throw badRequest(`Phải thanh toán đủ số còn nợ một lần (${remaining.toLocaleString('vi-VN')} đ)`);
     }
     if (remaining < 0 && amount !== remaining) {
       throw badRequest(`Hóa đơn cần hoàn cho khách ${(-remaining).toLocaleString('vi-VN')} đ (nhập số âm ${remaining})`);

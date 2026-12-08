@@ -1,17 +1,19 @@
 // Hợp đồng thuê phòng (Chức năng 1 - lập, duyệt, ký)
 const router = require('express').Router();
 const { query, queryOne, transaction } = require('../db');
-const { wrap, requireFields, requireDate, badRequest, notFound, conflict } = require('../utils/http');
+const { wrap, requireFields, requireDate, toNumber, badRequest, notFound, conflict } = require('../utils/http');
 const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 
 const SELECT = `SELECT c.*, t.full_name AS tenant_name, t.identity_number, t.phone AS tenant_phone,
-                       r.room_code, g.code AS registration_code,
+                       r.room_code, g.code AS registration_code, g.deposit_paid_at,
+                       deposit_receiver.full_name AS deposit_received_by_name,
                        u.full_name AS created_by_name, a.full_name AS approved_by_name
                   FROM contracts c
                   JOIN tenants t ON t.id = c.tenant_id
                   JOIN rooms r ON r.id = c.room_id
                   LEFT JOIN registrations g ON g.id = c.registration_id
+                  LEFT JOIN users deposit_receiver ON deposit_receiver.id = g.deposit_received_by
                   JOIN users u ON u.id = c.created_by
                   LEFT JOIN users a ON a.id = c.approved_by`;
 
@@ -35,6 +37,9 @@ router.get('/:id', wrap(async (req, res) => {
     [c.id],
   );
   c.termination = await queryOne('SELECT * FROM terminations WHERE contract_id = ?', [c.id]);
+  c.extensions = await query(
+    `SELECT x.*, u.full_name AS changed_by_name FROM contract_extensions x
+      JOIN users u ON u.id = x.changed_by WHERE x.contract_id = ? ORDER BY x.changed_at DESC`, [c.id]);
   res.json(c);
 }));
 
@@ -96,15 +101,22 @@ router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
 }));
 
 // Gia hạn hợp đồng: PUT /api/contracts/:id/extend { end_date }
-router.put('/:id/extend', ownerOnly, wrap(async (req, res) => {
+router.put('/:id/extend', wrap(async (req, res) => {
   requireFields(req.body, ['end_date']);
   requireDate(req.body.end_date, 'Ngày kết thúc mới');
-  const c = await queryOne('SELECT * FROM contracts WHERE id = ?', [req.params.id]);
-  if (!c) throw notFound('Không tìm thấy hợp đồng');
-  if (c.status !== 'ACTIVE') throw conflict('Chỉ gia hạn được hợp đồng đang hiệu lực');
-  if (req.body.end_date <= c.end_date) throw badRequest('Ngày kết thúc mới phải sau ngày kết thúc hiện tại');
-  await query('UPDATE contracts SET end_date = ? WHERE id = ?', [req.body.end_date, c.id]);
-  res.json({ message: 'Đã gia hạn hợp đồng' });
+  const nextPrice = req.body.rent_price === undefined || req.body.rent_price === '' ? null : toNumber(req.body.rent_price, 'Giá thuê mới');
+  await transaction(async (conn) => {
+    const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ? FOR UPDATE', [req.params.id]);
+    if (!c) throw notFound('Không tìm thấy hợp đồng');
+    if (c.status !== 'ACTIVE') throw conflict('Chỉ gia hạn được hợp đồng đang hiệu lực');
+    if (req.body.end_date <= c.end_date) throw badRequest('Ngày kết thúc mới phải sau ngày kết thúc hiện tại');
+    const rent = nextPrice === null ? Number(c.rent_price) : nextPrice;
+    await conn.query(
+      'INSERT INTO contract_extensions (contract_id, old_end_date, new_end_date, old_rent_price, new_rent_price, changed_by) VALUES (?, ?, ?, ?, ?, ?)',
+      [c.id, c.end_date, req.body.end_date, c.rent_price, rent, req.user.id]);
+    await conn.query('UPDATE contracts SET end_date = ?, rent_price = ? WHERE id = ?', [req.body.end_date, rent, c.id]);
+  });
+  res.json({ message: 'Đã gia hạn hợp đồng và lưu lịch sử thay đổi' });
 }));
 
 module.exports = router;

@@ -57,10 +57,12 @@ async function seed(conn) {
   // Mỗi phòng: 2 bóng đèn, 1 quạt, 1 giường, 1 tủ, 1 bình nóng lạnh; tầng 3 có điều hòa
   await conn.query(
     `INSERT INTO room_equipments (room_id, equipment_id, quantity)
-     SELECT r.id, e.id, CASE e.name WHEN 'Bóng đèn' THEN 2 ELSE 1 END
+     SELECT r.id, e.id, 1
        FROM rooms r JOIN equipments e
-      WHERE e.name IN ('Bóng đèn','Quạt trần','Giường','Tủ quần áo','Bình nóng lạnh')
-         OR (e.name = 'Điều hòa' AND r.floor = 3)`,
+       JOIN (SELECT 1 AS unit_no UNION ALL SELECT 2) units
+      WHERE (e.name IN ('Bóng đèn','Quạt trần','Giường','Tủ quần áo','Bình nóng lạnh')
+         OR (e.name = 'Điều hòa' AND r.floor = 3))
+        AND units.unit_no <= CASE e.name WHEN 'Bóng đèn' THEN 2 ELSE 1 END`,
   );
 
   await conn.query(
@@ -83,8 +85,8 @@ async function seed(conn) {
   for (const [tenantId, roomCode, people] of deals) {
     const [[room]] = await conn.query('SELECT * FROM rooms WHERE room_code = ?', [roomCode]);
     const [reg] = await conn.query(
-      `INSERT INTO registrations (code, tenant_id, room_id, num_occupants, deposit_amount, desired_start_date, status, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, '2026-09-01', 'CONTRACTED', 2, '2026-08-25 09:00:00')`,
+      `INSERT INTO registrations (code, tenant_id, room_id, num_occupants, deposit_amount, deposit_paid_at, deposit_received_by, desired_start_date, status, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, '2026-08-25 09:00:00', 2, '2026-09-01', 'CONTRACTED', 2, '2026-08-25 09:00:00')`,
       [billing.tempCode(), tenantId, room.id, people, room.price],
     );
     await billing.assignCode(conn, 'registrations', reg.insertId, 'PDK');
@@ -114,11 +116,9 @@ async function seed(conn) {
         contract_id: ct.insertId, type: 'MONTHLY', period, issue_date: issue,
         due_date: `${y}-${String(m + 1).padStart(2, '0')}-10`, created_by: 2, lines,
       });
-      // Khách 2 mới trả một phần hóa đơn tháng 10
-      const amount = tenantId === 2 && period === '2026-10' ? 1500000 : inv.total;
       await conn.query(
         "INSERT INTO payments (invoice_id, amount, method, paid_at, received_by) VALUES (?, ?, 'CASH', ?, 2)",
-        [inv.id, amount, `${issue} 18:00:00`],
+        [inv.id, inv.total, `${issue} 18:00:00`],
       );
       await billing.refreshInvoiceStatus(conn, inv.id);
       elec = newElec; water = newWater;

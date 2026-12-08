@@ -37,7 +37,8 @@ router.get('/prepare', wrap(async (req, res) => {
       [c.id],
     );
     const [equipments] = await conn.query(
-      `SELECT e.name, re.quantity, re.condition FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id WHERE re.room_id = ?`,
+      `SELECT re.id AS room_equipment_id, e.name, re.quantity, re.condition FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
+        WHERE re.room_id = ? AND re.condition IN ('GOOD','BROKEN','UNREPAIRABLE') ORDER BY e.name, re.id`,
       [c.room_id],
     );
     res.json({ contract: c, metered, unpaid_invoices: unpaid, equipments });
@@ -52,6 +53,8 @@ router.post('/', wrap(async (req, res) => {
   requireFields(b, ['contract_id', 'move_out_date']);
   requireDate(b.move_out_date, 'Ngày trả phòng');
   const damage = toNumber(b.damage_fee ?? 0, 'Tiền bồi thường');
+  const equipmentChecks = b.equipment_checks ?? [];
+  if (!Array.isArray(equipmentChecks)) throw badRequest('Kết quả kiểm tra thiết bị không hợp lệ');
 
   const id = await transaction(async (conn) => {
     const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ? FOR UPDATE', [b.contract_id]);
@@ -66,6 +69,26 @@ router.post('/', wrap(async (req, res) => {
       [c.id],
     );
     if (debt.n > 0) throw conflict('Khách còn hóa đơn chưa thanh toán, cần thu đủ trước khi trả phòng');
+
+    const [installed] = await conn.query("SELECT * FROM room_equipments WHERE room_id = ? AND `condition` IN ('GOOD','BROKEN','UNREPAIRABLE') FOR UPDATE", [c.room_id]);
+    if (equipmentChecks.length !== installed.length) throw badRequest('Cần ghi nhận kết quả kiểm tra cho từng thiết bị đang lắp trong phòng');
+    const checkedIds = new Set();
+    for (const check of equipmentChecks) {
+      requireFields(check, ['room_equipment_id', 'condition_at_check']);
+      oneOf(check.condition_at_check, ['GOOD', 'BROKEN', 'UNREPAIRABLE'], 'Tình trạng kiểm tra');
+      const roomEquipmentId = Number(check.room_equipment_id);
+      if (checkedIds.has(roomEquipmentId)) throw badRequest('Thiết bị bị lặp trong kết quả kiểm tra');
+      checkedIds.add(roomEquipmentId);
+      const item = installed.find((row) => Number(row.id) === roomEquipmentId);
+      if (!item) throw badRequest('Thiết bị không thuộc phòng của hợp đồng');
+      const note = String(check.notes || '').trim();
+      if (check.condition_at_check !== 'GOOD' && !note) throw badRequest('Cần ghi chú tình trạng thiết bị bị hỏng');
+      if (item.condition === 'UNREPAIRABLE' && check.condition_at_check === 'GOOD') throw conflict('Thiết bị đã xác nhận không thể sửa, cần xử lý theo quy trình thanh lý');
+      if (check.condition_at_check === 'GOOD' && item.condition !== 'GOOD') {
+        const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+        if (openTicket) throw conflict('Cần hoàn tất phiếu sửa chữa trước khi xác nhận thiết bị tốt');
+      }
+    }
 
     const lines = [];
     // Tiền phòng những ngày ở của tháng trả phòng (nếu tháng đó chưa lập hóa đơn)
@@ -97,6 +120,21 @@ router.post('/', wrap(async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?)`,
       [c.id, inv.id, b.move_out_date, b.equipment_note || null, damage, req.user.id],
     );
+    for (const check of equipmentChecks) {
+      const item = installed.find((row) => Number(row.id) === Number(check.room_equipment_id));
+      const note = String(check.notes || '').trim();
+      await conn.query(
+        'INSERT INTO termination_equipment_checks (termination_id, room_equipment_id, condition_at_check, notes, checked_by) VALUES (?, ?, ?, ?, ?)',
+        [r.insertId, item.id, check.condition_at_check, note || null, req.user.id]);
+      if (['BROKEN', 'UNREPAIRABLE'].includes(check.condition_at_check) && item.condition === 'GOOD') {
+        await conn.query("UPDATE room_equipments SET `condition` = 'BROKEN' WHERE id = ?", [item.id]);
+        const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+        if (!ticket) await conn.query(
+          `INSERT INTO maintenance_records (room_id, equipment_id, room_equipment_id, source, description, cost, used_from_stock, status, created_by, reporter_id, reported_at)
+           VALUES (?, ?, ?, 'TENANT_REPORT', ?, 0, 0, 'REPORTED', ?, ?, NOW())`,
+          [c.room_id, item.equipment_id, item.id, `Phát hiện khi kiểm tra trả phòng${check.condition_at_check === 'UNREPAIRABLE' ? ' (đề xuất không thể sửa)' : ''}: ${note}`, req.user.id, req.user.id]);
+      }
+    }
     return r.insertId;
   });
   res.status(201).json(await queryOne(`${SELECT} WHERE m.id = ?`, [id]));
@@ -148,6 +186,11 @@ router.get('/:id', wrap(async (req, res) => {
   const m = await queryOne(`${SELECT} WHERE m.id = ?`, [req.params.id]);
   if (!m) throw notFound();
   m.details = await query('SELECT * FROM invoice_details WHERE invoice_id = ? ORDER BY id', [m.settlement_invoice_id]);
+  m.equipment_checks = await query(
+    `SELECT x.*, e.name AS equipment_name, re.quantity, u.full_name AS checked_by_name
+       FROM termination_equipment_checks x JOIN room_equipments re ON re.id = x.room_equipment_id
+       JOIN equipments e ON e.id = re.equipment_id JOIN users u ON u.id = x.checked_by
+      WHERE x.termination_id = ? ORDER BY e.name, re.id`, [m.id]);
   res.json(m);
 }));
 

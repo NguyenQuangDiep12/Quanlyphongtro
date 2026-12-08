@@ -57,6 +57,7 @@ function addDays(dateStr, days) {
 /** Lỗi ràng buộc MySQL -> thông báo dễ hiểu. */
 function translateDbError(err) {
   if (err.code === 'ER_DUP_ENTRY') return conflict('Dữ liệu bị trùng (mã, số CMND/CCCD, tên đăng nhập hoặc kỳ hóa đơn đã tồn tại)');
+  if (err.code === 'ER_BAD_FIELD_ERROR' && /reporter_id|severity|reported_at|rejection_reason/.test(err.message)) return new AppError(503, 'Cơ sở dữ liệu chưa được nâng cấp. Hãy chạy migration maintenance 001.');
   if (err.code === 'ER_ROW_IS_REFERENCED_2') return conflict('Không thể xóa vì dữ liệu đang được sử dụng ở nơi khác');
   if (err.code === 'ER_NO_REFERENCED_ROW_2') return badRequest('Dữ liệu tham chiếu không tồn tại');
   if (err.code === 'ER_CHECK_CONSTRAINT_VIOLATED') return badRequest('Dữ liệu vi phạm ràng buộc hợp lệ');

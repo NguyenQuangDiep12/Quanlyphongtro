@@ -26,7 +26,7 @@ async function lastMeterIndex(conn, roomId, serviceId) {
 
 /**
  * Tạo các dòng chi tiết cho dịch vụ đo đếm (điện, nước) từ chỉ số mới.
- * readings: { [service_id]: { new_index, old_index? } }
+ * readings: { [service_id]: { new_index } }; old readings are server-calculated.
  */
 async function meteredLines(conn, roomId, readings = {}) {
   const [services] = await conn.query("SELECT * FROM services WHERE type = 'METERED' AND status = 'ACTIVE' ORDER BY id");
@@ -36,7 +36,8 @@ async function meteredLines(conn, roomId, readings = {}) {
     if (!r || r.new_index === undefined || r.new_index === '') {
       throw badRequest(`Chưa nhập chỉ số mới cho dịch vụ "${s.name}"`);
     }
-    const oldIndex = r.old_index !== undefined && r.old_index !== '' ? Number(r.old_index) : await lastMeterIndex(conn, roomId, s.id);
+    if (r.old_index !== undefined && r.old_index !== '') throw badRequest('Không thể điều chỉnh chỉ số cũ sau khi lập hóa đơn');
+    const oldIndex = await lastMeterIndex(conn, roomId, s.id);
     const newIndex = Number(r.new_index);
     if (!Number.isFinite(newIndex) || !Number.isFinite(oldIndex)) throw badRequest(`Chỉ số "${s.name}" phải là số`);
     if (newIndex < oldIndex) throw badRequest(`Chỉ số mới của "${s.name}" (${newIndex}) nhỏ hơn chỉ số cũ (${oldIndex})`);
