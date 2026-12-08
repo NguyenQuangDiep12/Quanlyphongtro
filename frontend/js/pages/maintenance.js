@@ -1,6 +1,6 @@
 // Sửa chữa thiết bị (Chức năng 2)
 import { api, session } from '../api.js';
-import { esc, money, date, badge, table, card, modal, field, selectField, options, onAction, toast, confirmBox } from '../ui.js';
+import { esc, money, date, badge, table, card, modal, field, selectField, options, onAction, toast } from '../ui.js';
 
 export default {
   async render(el) {
@@ -9,28 +9,36 @@ export default {
     const load = async () => {
       const rows = await api.get(`/maintenance${status ? '?status=' + status : ''}`);
       el.querySelector('[data-list]').innerHTML = table([
-        { label: 'Ngày', render: (r) => date(r.created_at) },
+        { label: 'Mã phiếu', render: (r) => `<b>#${r.id}</b>` },
         { label: 'Phòng', render: (r) => `<b>${esc(r.room_code)}</b>` },
         { label: 'Thiết bị', render: (r) => esc(r.equipment_name) || '—' },
+        { label: 'Người báo', render: (r) => esc(r.reporter_name || r.created_by_name) || '—' },
+        { label: 'Ngày báo', render: (r) => date(r.reported_at || r.created_at) },
+        { label: 'Mức độ', render: (r) => r.severity ? badge(r.severity) : '—' },
         { label: 'Nguồn', render: (r) => badge(r.source) },
-        { label: 'Nội dung', key: 'description' },
+        { label: 'Mô tả', render: (r) => `${esc(r.description)}${r.rejection_reason ? `<br><small>Lý do từ chối: ${esc(r.rejection_reason)}</small>` : ''}` },
         { label: 'Chi phí', render: (r) => money(r.cost), cls: 'right' },
+        { label: 'Chi phí thực tế', render: (r) => r.actual_cost == null ? 'Chưa ghi nhận' : money(r.actual_cost), cls: 'right' },
         { label: 'Trạng thái', render: (r) => badge(r.status) },
         { label: 'Người lập', key: 'created_by_name' },
       ], rows, {
         empty: 'Chưa có phiếu sửa chữa',
         actions: (r) => [
+          r.status === 'REPORTED' && session.isOwner()
+            ? `<button class="btn btn-sm btn-primary" data-action="estimate" data-id="${r.id}">Dự toán</button>
+               <button class="btn btn-sm btn-danger" data-action="reject" data-id="${r.id}">Từ chối</button>` : '',
           r.status === 'PENDING_APPROVAL' && session.isOwner()
             ? `<button class="btn btn-sm btn-success" data-action="approve" data-id="${r.id}">Duyệt</button>
                <button class="btn btn-sm btn-danger" data-action="reject" data-id="${r.id}">Từ chối</button>` : '',
-          r.status === 'APPROVED' ? `<button class="btn btn-sm btn-primary" data-action="complete" data-id="${r.id}">Hoàn thành</button>` : '',
+          r.status === 'APPROVED' ? `<button class="btn btn-sm" data-action="start" data-id="${r.id}">Bắt đầu sửa</button>` : '',
+          r.status === 'IN_PROGRESS' || r.status === 'APPROVED' ? `<button class="btn btn-sm btn-primary" data-action="complete" data-id="${r.id}">Hoàn thành</button>` : '',
         ].join(''),
       });
     };
 
     el.innerHTML = `
       <div class="toolbar">
-        <select data-status>${options(['PENDING_APPROVAL', 'APPROVED', 'DONE', 'REJECTED'], '', 'Tất cả trạng thái')}</select>
+        <select data-status>${options(['REPORTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS', 'UNREPAIRABLE', 'DONE', 'REJECTED'], '', 'Tất cả trạng thái')}</select>
         <span class="spacer"></span>
         <button class="btn btn-primary" data-action="create">+ Lập phiếu sửa chữa</button>
       </div>
@@ -65,13 +73,22 @@ export default {
         });
       },
       approve: async (id) => { await api.post(`/maintenance/${id}/approve`); toast('Đã duyệt', 'success'); await load(); },
+      estimate: async (id) => modal({
+        title: `Dự toán phiếu #${id}`,
+        body: `<div class="form-grid">${field('cost', 'Chi phí dự kiến (đ)', { type: 'number', value: 0, required: true, attrs: 'min="0" step="1000"' })}${field('used_from_stock', 'Số lượng lấy từ kho để thay', { type: 'number', value: 0, attrs: 'min="0"' })}</div>`,
+        onSubmit: async (data) => { await api.post(`/maintenance/${id}/estimate`, data); toast('Đã ghi dự toán', 'success'); await load(); },
+      }),
       reject: async (id) => {
-        if (!(await confirmBox('Từ chối phiếu sửa chữa này?', 'Từ chối'))) return;
-        await api.post(`/maintenance/${id}/reject`); await load();
+        const m = modal({ title: `Từ chối phiếu #${id}`, body: '<label class="full">Lý do từ chối *<textarea name="reason" rows="3" required maxlength="500"></textarea></label>', submitText: 'Từ chối', onSubmit: async (data) => { await api.post(`/maintenance/${id}/reject`, data); toast('Đã từ chối phiếu', 'success'); await load(); } });
       },
+      start: async (id) => { await api.post(`/maintenance/${id}/start`); toast('Đã bắt đầu sửa chữa', 'success'); await load(); },
       complete: async (id) => {
-        if (!(await confirmBox('Xác nhận đã sửa xong? Vật tư sẽ được trừ khỏi kho.'))) return;
-        await api.post(`/maintenance/${id}/complete`); toast('Đã hoàn thành sửa chữa', 'success'); await load();
+        modal({
+          title: `Hoàn thành phiếu #${id}`,
+          body: `<p>Chi phí dự kiến: chỉ dùng để duyệt. Nhập chi phí thực tế nếu đã biết; để trống nếu chưa được ghi nhận.</p>${field('actual_cost', 'Chi phí thực tế (đ)', { type: 'number', attrs: 'min="0" step="1000"' })}`,
+          submitText: 'Hoàn thành sửa chữa',
+          onSubmit: async (data) => { await api.post(`/maintenance/${id}/complete`, data); toast('Đã hoàn thành sửa chữa', 'success'); await load(); },
+        });
       },
     });
     await load();

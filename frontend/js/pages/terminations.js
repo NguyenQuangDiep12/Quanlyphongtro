@@ -18,7 +18,12 @@ async function openCreate(reload) {
       m.querySelectorAll('[data-sid]').forEach((row) => {
         readings[row.dataset.sid] = { new_index: row.querySelector('[data-new]').value };
       });
-      const r = await api.post('/terminations', { ...d, readings });
+      const equipment_checks = [...m.querySelectorAll('[data-check-row]')].map((row) => ({
+        room_equipment_id: row.dataset.checkRow,
+        condition_at_check: row.querySelector('[data-check-condition]').value,
+        notes: row.querySelector('[data-check-notes]').value,
+      }));
+      const r = await api.post('/terminations', { ...d, readings, equipment_checks });
       toast(`Đã lập hóa đơn tất toán ${r.invoice_code}: ${money(r.invoice_total)} – chờ Chủ trọ duyệt`, 'success');
       await reload();
     },
@@ -33,9 +38,13 @@ async function openCreate(reload) {
         ${p.unpaid_invoices.length ? `<div class="alert red">Khách còn ${p.unpaid_invoices.length} hóa đơn chưa thanh toán (${p.unpaid_invoices.map((i) => esc(i.code)).join(', ')}). Cần thu đủ trước khi trả phòng.</div>` : ''}
         <dl class="info-list"><dt>Tiền cọc sẽ khấu trừ</dt><dd>${money(p.contract.deposit_amount)}</dd></dl>
         <h4>1. Kiểm tra thiết bị trong phòng</h4>
-        ${table([{ label: 'Thiết bị', key: 'name' }, { label: 'SL', key: 'quantity' }, { label: 'Tình trạng', render: (x) => badge(x.condition) }], p.equipments)}
+        <table><thead><tr><th>Thiết bị</th><th>Tình trạng hiện tại</th><th>Kết quả kiểm tra</th><th>Ghi chú</th></tr></thead><tbody>
+          ${p.equipments.map((x) => `<tr data-check-row="${x.room_equipment_id}"><td>${esc(x.name)} #${x.room_equipment_id}</td><td>${badge(x.condition)}</td>
+            <td><select data-check-condition><option value="GOOD" ${x.condition === 'GOOD' ? 'selected' : ''}>Tốt</option><option value="BROKEN" ${x.condition === 'BROKEN' ? 'selected' : ''}>Hỏng</option><option value="UNREPAIRABLE" ${x.condition === 'UNREPAIRABLE' ? 'selected' : ''}>Không thể sửa</option></select></td>
+            <td><input data-check-notes maxlength="500" placeholder="Mô tả hư hỏng / ghi chú"></td></tr>`).join('')}
+        </tbody></table>
         <div class="form-grid">
-          ${field('damage_fee', 'Tiền bồi thường hư hỏng (đ)', { type: 'number', value: 0, attrs: 'min="0" step="1000"' })}
+          ${field('damage_fee', 'Khoản bồi thường đề xuất (chờ OWNER đối soát)', { type: 'number', value: 0, attrs: 'min="0" step="1000"' })}
           ${field('equipment_note', 'Ghi chú tình trạng CSVC', {})}
         </div>
         <h4>2. Chốt chỉ số điện, nước</h4>
@@ -62,6 +71,7 @@ export default {
       ], rows, {
         empty: 'Chưa có yêu cầu trả phòng',
         actions: (r) => [
+          `<button class="btn btn-sm" data-action="inspection" data-id="${r.id}">Kết quả kiểm tra</button>`,
           `<button class="btn btn-sm" data-action="invoice" data-id="${r.settlement_invoice_id}">
             ${r.status === 'APPROVED' && r.invoice_status !== 'PAID' ? (r.invoice_total < 0 ? 'Hoàn cọc' : 'Thu tiền') : 'Hóa đơn'}</button>`,
           r.status === 'PENDING_APPROVAL' && session.isOwner()
@@ -83,6 +93,15 @@ export default {
     onAction(el, {
       create: () => openCreate(reload),
       invoice: (id) => openInvoice(id, reload),
+      inspection: async (id) => {
+        const record = await api.get(`/terminations/${id}`);
+        modal({ title: `Kiểm tra tài sản · ${record.contract_code}`, body: table([
+          { label: 'Thiết bị', render: (item) => `${esc(item.equipment_name)} #${item.room_equipment_id}` },
+          { label: 'Kết quả', render: (item) => badge(item.condition_at_check) },
+          { label: 'Ghi chú', key: 'notes' }, { label: 'Người kiểm tra', key: 'checked_by_name' },
+          { label: 'Thời điểm', render: (item) => date(item.checked_at) },
+        ], record.equipment_checks, { empty: 'Không có kết quả kiểm tra' }) });
+      },
       approve: async (id) => { await api.post(`/terminations/${id}/approve`); toast('Đã duyệt tất toán', 'success'); await reload(); },
       reject: async (id) => {
         if (!(await confirmBox('Từ chối hóa đơn tất toán? Nhân viên sẽ phải kiểm tra và lập lại.', 'Từ chối'))) return;

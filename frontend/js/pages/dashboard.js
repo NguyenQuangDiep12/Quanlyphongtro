@@ -1,4 +1,4 @@
-import { api } from '../api.js';
+import { api, session } from '../api.js';
 import { esc, money, date, card, table } from '../ui.js';
 
 export default {
@@ -10,8 +10,8 @@ export default {
       [p.contracts, 'hợp đồng chờ Chủ trọ duyệt', '#/contracts'],
       [p.maintenance, 'phiếu sửa chữa chờ duyệt chi phí', '#/maintenance'],
       [p.terminations, 'yêu cầu trả phòng chờ duyệt', '#/terminations'],
-      [s.debt.count, `hóa đơn còn nợ (${money(s.debt.amount)})`, '#/invoices'],
     ].filter(([n]) => n > 0);
+    if (session.isOwner()) todo.push([s.debt.count, `hóa đơn còn nợ (${money(s.debt.amount)})`, '#/invoices']);
 
     el.innerHTML = `
       <div class="grid grid-4">
@@ -19,8 +19,8 @@ export default {
         <div class="card stat green"><div class="label">Phòng trống</div><div class="value">${s.rooms.available}</div></div>
         <div class="card stat blue"><div class="label">Đang cho thuê</div><div class="value">${s.rooms.occupied}</div></div>
         <div class="card stat orange"><div class="label">Đang bảo trì</div><div class="value">${s.rooms.maintenance}</div></div>
-        <div class="card stat green"><div class="label">Thực thu tháng ${s.month.slice(5)}/${s.month.slice(0, 4)}</div><div class="value">${money(s.revenue_this_month)}</div></div>
-        <div class="card stat red"><div class="label">Công nợ chưa thu</div><div class="value">${money(s.debt.amount)}</div></div>
+        ${session.isOwner() ? `<div class="card stat green"><div class="label">Thực thu tháng ${s.month.slice(5)}/${s.month.slice(0, 4)}</div><div class="value">${money(s.revenue_this_month)}</div></div>
+        <div class="card stat red"><div class="label">Công nợ phải thu</div><div class="value">${money(s.debt.amount)}</div></div>` : ''}
       </div>
       <div class="grid grid-2">
         ${card('Việc cần xử lý', `<div class="card-body">${todo.length

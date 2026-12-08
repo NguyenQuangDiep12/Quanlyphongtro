@@ -13,7 +13,7 @@ async function openRegistration(reload) {
     title: 'Tiếp nhận khách – Lập phiếu đăng ký',
     wide: true,
     body: `
-      <div class="alert green">Quy trình: tra cứu phòng trống → dẫn khách xem phòng → khách đồng ý thì điền phiếu đăng ký và đặt cọc (mặc định 1 tháng tiền phòng).</div>
+      <div class="alert green">Chỉ lập phiếu khi khách đồng ý thuê và đã đặt cọc. Phiếu lưu số tiền, ngày nhận cọc và nhân viên ghi nhận.</div>
       <div class="form-grid">
         <label class="full">Khách thuê *
           <div class="toolbar"><select name="tenant_id" required style="flex:1">${tenantOpts(tenants)}</select>
@@ -21,7 +21,8 @@ async function openRegistration(reload) {
         ${selectField('room_id', 'Phòng', options(roomOpts, '', '-- Chọn phòng trống --'), { required: true })}
         ${field('num_occupants', 'Số người ở', { type: 'number', value: 1, required: true, attrs: 'min="1"' })}
         ${field('desired_start_date', 'Ngày dự kiến vào ở', { type: 'date', value: todayStr(), required: true })}
-        ${field('deposit_amount', 'Tiền đặt cọc (đ)', { type: 'number', attrs: 'min="0" step="1000"', hint: 'bỏ trống = 1 tháng tiền phòng' })}
+        ${field('deposit_amount', 'Số tiền cọc thực nhận (đ)', { type: 'number', value: rooms[0]?.price ?? '', attrs: 'min="0" step="1000"' })}
+        ${field('deposit_paid_at', 'Ngày nhận cọc', { type: 'date', value: todayStr(), required: true })}
         <label class="full">Ghi chú<textarea name="note" rows="2"></textarea></label>
       </div>`,
     submitText: 'Lập phiếu đăng ký',
@@ -30,6 +31,10 @@ async function openRegistration(reload) {
       toast(`Đã lập phiếu ${r.code}, cọc ${money(r.deposit_amount)}`, 'success');
       await reload();
     },
+  });
+  m.querySelector('[name=room_id]').addEventListener('change', (event) => {
+    const selected = rooms.find((room) => String(room.id) === event.target.value);
+    if (selected) m.querySelector('[name=deposit_amount]').value = selected.price;
   });
   m.querySelector('[data-new-tenant]').addEventListener('click', async () => {
     const t = await createTenant();
@@ -80,6 +85,7 @@ export default {
         { label: 'Phòng', key: 'room_code' },
         { label: 'Số người', key: 'num_occupants' },
         { label: 'Tiền cọc', render: (r) => money(r.deposit_amount), cls: 'right' },
+        { label: 'Ngày nhận cọc', render: (r) => date(r.deposit_paid_at) },
         { label: 'Vào ở', render: (r) => date(r.desired_start_date) },
         { label: 'Trạng thái', render: (r) => badge(r.status) },
       ], el.rows, {

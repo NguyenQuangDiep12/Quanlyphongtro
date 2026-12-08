@@ -35,16 +35,35 @@ async function openDetail(id, reload) {
       </dl>
       <h4>Thiết bị trong phòng</h4>
       <div data-eq>${table([
-        { label: 'Thiết bị', key: 'name' },
+        { label: 'Thiết bị', render: (e) => `${esc(e.name)} <small>#${e.id}</small>` },
         { label: 'Số lượng', render: (e) => `${e.quantity} ${esc(e.unit)}` },
-        { label: 'Tình trạng', render: (e) => badge(e.condition) },
+        { label: 'Ngày lắp', render: (e) => date(e.installed_at) },
+        { label: 'Tình trạng', render: (e) => badge(e.maintenance_status === 'IN_PROGRESS' ? 'IN_PROGRESS' : e.condition) },
+        { label: 'Lý do không thể sửa', render: (e) => esc(e.unrepairable_reason) },
       ], r.equipments, {
         empty: 'Chưa có thiết bị',
         actions: (e) => `
-          <button class="btn btn-sm" data-action="toggle" data-id="${e.id}" data-cond="${e.condition === 'GOOD' ? 'BROKEN' : 'GOOD'}">
-            ${e.condition === 'GOOD' ? 'Báo hỏng' : 'Đã tốt'}</button>
-          <button class="btn btn-sm btn-danger" data-action="remove" data-id="${e.id}">Tháo</button>`,
+          ${e.condition === 'GOOD'
+            ? '<button class="btn btn-sm" data-action="report" data-id="' + e.id + '">Báo hỏng</button>'
+            : e.condition === 'BROKEN'
+              ? `<span class="badge red">Đang hỏng</span>${e.maintenance_ticket_id ? `<button class="btn btn-sm" data-action="continueRepair" data-id="${e.maintenance_ticket_id}">Tiếp tục sửa chữa</button>` : ''}${owner ? `<button class="btn btn-sm btn-danger" data-action="unrepairable" data-id="${e.id}">Không thể sửa</button>` : ''}`
+              : '<span class="badge orange">Không thể sửa</span>'}
+          ${e.condition === 'GOOD' || e.condition === 'UNREPAIRABLE' ? `<button class="btn btn-sm btn-danger" data-action="remove" data-id="${e.id}">Tháo</button>` : ''}`,
       })}</div>
+      ${r.equipment_history?.length ? `<h4>Lịch sử tháo dỡ / thanh lý</h4>${table([
+        { label: 'Thiết bị', key: 'equipment_name' }, { label: 'Số lượng', key: 'quantity' },
+        { label: 'Trạng thái', render: (e) => badge(e.condition) }, { label: 'Ngày tháo', render: (e) => date(e.removed_at) },
+        { label: 'Người tháo', key: 'removed_by_name' }, { label: 'Hình thức', key: 'disposal_type' },
+        { label: 'Lý do không sửa được', key: 'unrepairable_reason' }, { label: 'Lý do thanh lý', key: 'disposal_reason' },
+        { label: 'Trạng thái phiếu', key: 'disposal_status' },
+      ], r.equipment_history, { empty: 'Chưa có lịch sử' })}` : ''}
+      ${r.maintenance_history?.length ? `<h4>Lịch sử báo hỏng / sửa chữa</h4>${table([
+        { label: 'Mã phiếu', render: (m) => `#${m.id}` }, { label: 'Thiết bị', render: (m) => esc(m.equipment_name) || '—' },
+        { label: 'Mô tả', render: (m) => `${esc(m.description)}${m.rejection_reason ? `<br><small>Lý do từ chối: ${esc(m.rejection_reason)}</small>` : ''}${m.unrepairable_reason ? `<br><small>Không thể sửa: ${esc(m.unrepairable_reason)}</small>` : ''}` },
+        { label: 'Mức độ', render: (m) => m.severity ? badge(m.severity) : '—' }, { label: 'Trạng thái', render: (m) => badge(m.status) },
+        { label: 'Ngày báo', render: (m) => date(m.reported_at) }, { label: 'Ngày hoàn tất', render: (m) => date(m.completed_at) },
+        { label: 'Chi phí', render: (m) => money(m.cost) },
+      ], r.maintenance_history, { empty: 'Chưa có lịch sử sửa chữa' })}` : ''}
       <div class="toolbar">
         <select data-new-eq>${options(stock.map((e) => ({ value: e.id, text: `${e.name} (kho: ${e.stock_quantity})` })), '', '-- Lắp thêm thiết bị từ kho --')}</select>
         <input type="number" data-new-qty value="1" min="1" style="width:90px;min-width:0">
@@ -64,7 +83,30 @@ async function openDetail(id, reload) {
   });
   const refresh = async () => { m.close(); await reload(); await openDetail(id, reload); };
   onAction(m, {
-    toggle: async (eid, btn) => { await api.patch(`/rooms/${id}/equipments/${eid}`, { condition: btn.dataset.cond }); await refresh(); },
+    report: async (equipmentRecordId) => {
+      const equipment = r.equipments.find((item) => String(item.id) === String(equipmentRecordId));
+      modal({
+        title: `Báo hỏng · ${equipment.name}`,
+        body: `<div class="form-grid">
+          <label>Phòng<input value="${esc(r.room_code)}" readonly></label>
+          <label>Thiết bị<input value="${esc(equipment.name)}" readonly></label>
+          <label>Mức độ<select name="severity" required><option value="">-- Chọn mức độ --</option><option value="LOW">Thấp</option><option value="MEDIUM">Trung bình</option><option value="HIGH">Cao</option></select></label>
+          <label class="full">Mô tả hư hỏng *<textarea name="description" rows="3" maxlength="500" required></textarea></label>
+        </div>`,
+        submitText: 'Gửi báo hỏng',
+        onSubmit: async (d) => {
+          const ticket = await api.post('/maintenance', { room_id: r.id, equipment_record_id: equipment.id, severity: d.severity, description: d.description });
+          toast(`Đã gửi báo hỏng #${ticket.id}`, 'success');
+          await refresh();
+        },
+      });
+    },
+    unrepairable: async (equipmentRecordId) => modal({
+      title: 'Xác nhận không thể sửa chữa',
+      body: '<label class="full">Lý do không thể sửa *<textarea name="reason" rows="3" maxlength="500" required></textarea></label>',
+      onSubmit: async (data) => { await api.post(`/rooms/${id}/equipments/${equipmentRecordId}/unrepairable`, data); toast('Đã xác nhận không thể sửa chữa', 'success'); await refresh(); },
+    }),
+    continueRepair: async () => { m.close(); location.hash = '#/maintenance'; },
     remove: async (eid) => {
       if (!(await confirmBox('Tháo thiết bị này khỏi phòng? Thiết bị còn tốt sẽ được trả về kho.'))) return;
       await api.del(`/rooms/${id}/equipments/${eid}`); await refresh();
@@ -126,5 +168,7 @@ export default {
       }),
     });
     await load();
+    const openId = new URLSearchParams(location.hash.split('?')[1] || '').get('open');
+    if (openId && /^\d+$/.test(openId)) await openDetail(openId, load);
   },
 };

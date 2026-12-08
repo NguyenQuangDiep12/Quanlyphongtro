@@ -32,9 +32,13 @@ export function addMonths(dateStr, months) {
 // ---- Nhãn trạng thái ----
 const STATUS = {
   AVAILABLE: ['Trống', 'green'], OCCUPIED: ['Đã thuê', 'blue'], MAINTENANCE: ['Bảo trì', 'orange'],
+  REPORTED: ['Mới báo', 'red'], IN_PROGRESS: ['Đang sửa', 'blue'], REPAIRING: ['Đang sửa', 'blue'],
+  UNREPAIRABLE: ['Không thể sửa', 'red'], REMOVED: ['Đã tháo', 'orange'], DISPOSED: ['Đã thanh lý', ''],
+  LOW: ['Thấp', ''], MEDIUM: ['Trung bình', 'orange'], HIGH: ['Cao', 'red'],
   PENDING_APPROVAL: ['Chờ duyệt', 'orange'], ACTIVE: ['Hiệu lực', 'green'], ENDED: ['Đã kết thúc', ''], CANCELLED: ['Đã hủy', 'red'],
   PENDING: ['Chờ lập HĐ', 'orange'], CONTRACTED: ['Đã lập HĐ', 'green'],
-  UNPAID: ['Chưa thanh toán', 'red'], PARTIAL: ['Trả một phần', 'orange'], PAID: ['Đã thanh toán', 'green'],
+    UNPAID: ['Chưa thanh toán', 'red'], PARTIAL: ['Trả một phần', 'orange'], PAID: ['Đã thanh toán', 'green'],
+    NOT_DUE: ['Chưa đến hạn', 'blue'], DUE: ['Đến hạn', 'orange'], OVERDUE: ['Quá hạn', 'red'],
   APPROVED: ['Đã duyệt', 'blue'], REJECTED: ['Từ chối', 'red'], DONE: ['Hoàn thành', 'green'], COMPLETED: ['Hoàn tất', 'green'],
   LOCKED: ['Đã khóa', 'red'], INACTIVE: ['Ngừng', ''], GOOD: ['Tốt', 'green'], BROKEN: ['Hỏng', 'red'],
   OWNER: ['Chủ trọ', 'blue'], STAFF: ['Nhân viên', ''],

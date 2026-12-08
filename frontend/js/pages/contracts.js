@@ -52,12 +52,18 @@ export default {
               <dt>Khách thuê</dt><dd>${esc(c.tenant_name)} – CCCD ${esc(c.identity_number)} – ${esc(c.tenant_phone)}</dd>
               <dt>Phòng</dt><dd>${esc(c.room_code)} · ${c.num_occupants} người ở</dd>
               <dt>Thời hạn</dt><dd>${date(c.start_date)} → ${date(c.end_date)}</dd>
-              <dt>Giá thuê (chốt khi ký)</dt><dd>${money(c.rent_price)}/tháng</dd>
-              <dt>Tiền cọc</dt><dd>${money(c.deposit_amount)}</dd>
+              <dt>Giá thuê hiện tại</dt><dd>${money(c.rent_price)}/tháng</dd>
+              <dt>Tiền cọc thực nhận</dt><dd>${money(c.deposit_amount)} · ${date(c.deposit_paid_at)} · ${esc(c.deposit_received_by_name) || '—'}</dd>
               <dt>Dịch vụ đăng ký</dt><dd>${c.services.map((s) => esc(s.name)).join(', ') || '—'}</dd>
               <dt>Phiếu đăng ký</dt><dd>${esc(c.registration_code) || '—'}</dd>
               <dt>Người lập / duyệt</dt><dd>${esc(c.created_by_name)} / ${esc(c.approved_by_name) || '—'}</dd>
             </dl>
+            <h4>Lịch sử gia hạn</h4>${table([
+              { label: 'Thời điểm', render: (x) => date(x.changed_at) },
+              { label: 'Hạn cũ → mới', render: (x) => `${date(x.old_end_date)} → ${date(x.new_end_date)}` },
+              { label: 'Giá cũ → mới', render: (x) => `${money(x.old_rent_price)} → ${money(x.new_rent_price)}` },
+              { label: 'Người thực hiện', key: 'changed_by_name' },
+            ], c.extensions, { empty: 'Chưa gia hạn' })}
             <h4>Hóa đơn</h4>
             ${table([
               { label: 'Mã', key: 'code' }, { label: 'Loại', render: (i) => badge(i.type) }, { label: 'Kỳ', render: (i) => period(i.period) },
@@ -65,15 +71,17 @@ export default {
               { label: 'Trạng thái', render: (i) => badge(i.status) },
             ], c.invoices, { empty: 'Chưa có hóa đơn' })}`,
           footer: c.status === 'ACTIVE'
-            ? `${session.isOwner() ? '<button type="button" class="btn" data-action="extend">Gia hạn</button>' : ''}
-               ${c.termination ? '' : '<a class="btn btn-danger" href="#/terminations">Làm thủ tục trả phòng</a>'}` : '',
+            ? '<button type="button" class="btn" data-action="extend">Gia hạn</button>'
+              + (c.termination ? '' : '<a class="btn btn-danger" href="#/terminations">Làm thủ tục trả phòng</a>') : '',
         });
         onAction(m, {
           extend: () => {
             m.close();
             modal({
               title: `Gia hạn hợp đồng ${c.code}`,
-              body: `<p>Ngày kết thúc hiện tại: <b>${date(c.end_date)}</b></p>${field('end_date', 'Ngày kết thúc mới', { type: 'date', required: true })}`,
+              body: `<p>Hạn hiện tại: <b>${date(c.end_date)}</b> · Giá hiện tại: <b>${money(c.rent_price)}</b></p>
+                ${field('end_date', 'Ngày kết thúc mới', { type: 'date', required: true })}
+                ${field('rent_price', 'Giá thuê mới (đ/tháng)', { type: 'number', attrs: 'min="0" step="1000"', hint: 'Để trống nếu không đổi giá' })}`,
               onSubmit: async (d) => { await api.put(`/contracts/${id}/extend`, d); toast('Đã gia hạn', 'success'); await load(); },
             });
           },

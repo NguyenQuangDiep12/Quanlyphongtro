@@ -18,7 +18,7 @@ async function openCreate(reload) {
     onSubmit: async (d) => {
       const readings = {};
       m.querySelectorAll('[data-sid]').forEach((row) => {
-        readings[row.dataset.sid] = { old_index: row.querySelector('[data-old]').value, new_index: row.querySelector('[data-new]').value };
+        readings[row.dataset.sid] = { new_index: row.querySelector('[data-new]').value };
       });
       const r = await api.post('/invoices', { contract_id: d.contract_id, period: d.period, readings });
       toast(`Đã lập hóa đơn ${r.code}: ${money(r.total)}`, 'success');
@@ -32,7 +32,7 @@ async function openCreate(reload) {
     if (!prep) return;
     let total = Math.round(prep.rent.quantity * prep.rent.unit_price);
     m.querySelectorAll('[data-sid]').forEach((row) => {
-      const used = Math.max(0, Number(row.querySelector('[data-new]').value || 0) - Number(row.querySelector('[data-old]').value || 0));
+      const used = Math.max(0, Number(row.querySelector('[data-new]').value || 0) - Number(row.querySelector('[data-old]').textContent || 0));
       const amount = used * Number(row.dataset.price);
       row.querySelector('[data-amount]').textContent = money(amount);
       total += amount;
@@ -56,7 +56,7 @@ async function openCreate(reload) {
           ${prep.metered.map((s) => `
             <tr data-sid="${s.id}" data-price="${s.unit_price}">
               <td>${esc(s.name)} (${esc(s.unit)})</td>
-              <td><input data-old type="number" step="0.1" min="0" value="${s.old_index}" style="width:110px"></td>
+              <td><span data-old>${s.old_index}</span></td>
               <td><input data-new type="number" step="0.1" min="0" required style="width:110px" placeholder="Nhập"></td>
               <td>${money(s.unit_price)}</td><td class="right" data-amount>${money(0)}</td>
             </tr>`).join('')}
@@ -104,14 +104,14 @@ export async function openInvoice(id, reload) {
       ], inv.payments, { empty: 'Chưa có thanh toán' })}
       ${canPay ? `<h4>${remaining < 0 ? 'Ghi nhận hoàn tiền cho khách' : 'Xác nhận khoản thanh toán'}</h4>
         <div class="form-grid">
-          ${field('amount', 'Số tiền (đ)', { type: 'number', value: remaining, required: true, attrs: remaining < 0 ? 'readonly' : `min="1" max="${remaining}"` })}
+          ${field('amount', 'Số tiền tất toán một lần (đ)', { type: 'number', value: remaining, required: true, attrs: 'readonly' })}
           ${selectField('method', 'Hình thức', options(['CASH', 'BANK_TRANSFER']))}
           ${field('note', 'Ghi chú', { value: remaining < 0 ? 'Hoàn tiền cọc' : '' })}
         </div>` : ''}`,
     submitText: remaining < 0 ? 'Xác nhận đã hoàn tiền' : 'Xác nhận thanh toán',
     onSubmit: canPay ? async (d) => {
       const r = await api.post(`/invoices/${id}/payments`, d);
-      toast(r.status === 'PAID' ? 'Hóa đơn đã thanh toán đủ' : `Còn nợ ${money(r.remaining)}`, 'success');
+      toast(r.status === 'PAID' ? 'Đã ghi nhận thanh toán đủ' : 'Đã ghi nhận hoàn tiền', 'success');
       if (reload) await reload();
     } : undefined,
     footer: `<button type="button" class="btn" data-action="print"> In hóa đơn</button>
