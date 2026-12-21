@@ -44,6 +44,8 @@ a { color: var(--blue); }
 .app-desc { font-size: 15px; margin-top: 2px; }
 .user-box { display: flex; align-items: center; gap: 14px; font-size: 13px; flex-wrap: wrap; justify-content: flex-end; }
 .link-btn { background: none; border: 0; color: #fff; text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
+td .link-btn, .card-body .link-btn, .modal .link-btn { color: var(--blue); }
+td .link-btn.text-danger { color: var(--red); }
 .menu-toggle { display: none; background: none; border: 1px solid #fff; color: #fff; padding: 4px 10px; cursor: pointer; font: inherit; }
 .app-footer { background: var(--blue); color: #fff; padding: 10px 24px 10px 260px; font-size: 13px; line-height: 1.6; flex-shrink: 0; }
 
