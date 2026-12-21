@@ -28,7 +28,7 @@ export default {
       <div class="toolbar">
         <select data-status>${options(['PENDING_APPROVAL', 'ACTIVE', 'ENDED', 'CANCELLED'], status, 'Tất cả trạng thái')}</select>
         <span class="spacer"></span>
-        <a class="btn btn-primary" href="#/registrations">+ Lập hợp đồng từ phiếu đăng ký</a>
+        <a class="btn btn-primary" href="#/registrations">+ Tiếp nhận khách (lập phiếu & hợp đồng)</a>
       </div>
       ${card('Danh sách hợp đồng', '<div data-list></div>')}`;
     el.querySelector('[data-status]').addEventListener('change', (e) => { status = e.target.value; load(); });

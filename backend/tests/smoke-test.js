@@ -46,11 +46,13 @@ async function login(username) {
   check('Tạo khách thuê', !!tenant.id, JSON.stringify(tenant));
   check('Trùng CCCD bị từ chối', (await call(staff, 'POST', '/tenants', { full_name: 'X', identity_number: tenant.identity_number, phone: '0909999998' })).status === 409);
   check('Vượt số người tối đa bị từ chối', (await call(staff, 'POST', '/registrations', { tenant_id: tenant.id, room_id: room.id, num_occupants: 9, desired_start_date: '2026-11-15' })).status === 400);
-  const reg = (await call(staff, 'POST', '/registrations', { tenant_id: tenant.id, room_id: room.id, num_occupants: 2, desired_start_date: '2026-11-15' })).data;
+  const reg = (await call(staff, 'POST', '/registrations', { tenant_id: tenant.id, room_id: room.id, num_occupants: 2, desired_start_date: '2026-11-15', end_date: '2027-11-14', service_ids: [3, 4] })).data;
   check('Lập phiếu đăng ký + đặt cọc mặc định 1 tháng', reg.code && reg.deposit_amount === room.price, JSON.stringify(reg));
-  check('Không cho đặt cọc trùng phòng', (await call(staff, 'POST', '/registrations', { tenant_id: tenant.id, room_id: room.id, desired_start_date: '2026-11-15' })).status === 409);
-  const contract = (await call(staff, 'POST', '/contracts', { registration_id: reg.id, end_date: '2027-11-14', service_ids: [3, 4] })).data;
-  check('Lập hợp đồng chờ duyệt', contract.status === 'PENDING_APPROVAL', JSON.stringify(contract));
+  check('Lập phiếu là lập luôn hợp đồng chờ duyệt', reg.status === 'CONTRACTED' && reg.contract_status === 'PENDING_APPROVAL', JSON.stringify(reg));
+  check('Phiếu lưu luôn dịch vụ đăng ký', !!reg.service_names, JSON.stringify(reg));
+  check('Không cho đặt cọc trùng phòng', (await call(staff, 'POST', '/registrations', { tenant_id: tenant.id, room_id: room.id, desired_start_date: '2026-11-15', end_date: '2027-11-14' })).status === 409);
+  const contract = (await call(staff, 'GET', '/contracts?status=PENDING_APPROVAL')).data.find((c) => c.registration_id === reg.id);
+  check('Hợp đồng chờ duyệt có trong danh sách', !!contract, JSON.stringify(contract));
   check('Nhân viên không được duyệt hợp đồng', (await call(staff, 'POST', `/contracts/${contract.id}/approve`)).status === 403);
   check('Chủ trọ duyệt hợp đồng', (await call(owner, 'POST', `/contracts/${contract.id}/approve`)).status === 200);
   check('Phòng chuyển sang Đã thuê', (await call(staff, 'GET', `/rooms/${room.id}`)).data.status === 'OCCUPIED');
