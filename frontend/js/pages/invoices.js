@@ -74,17 +74,56 @@ async function openCreate(reload) {
 /** Chi tiết hóa đơn + ghi nhận thanh toán. Dùng lại ở trang Trả phòng. */
 export async function openInvoice(id, reload) {
   const inv = await api.get(`/invoices/${id}`);
-  const remaining = Number(inv.total_amount) - Number(inv.paid);
-  const canPay = !['PAID', 'CANCELLED'].includes(inv.status);
-  const detailTable = (forPrint) => `<table>
-      <thead><tr><th>STT</th><th>Nội dung</th><th>Số lượng</th><th>Đơn giá</th><th class="right">Thành tiền</th></tr></thead>
-      <tbody>${inv.details.map((d, i) => `<tr><td>${i + 1}</td><td>${esc(d.description)}</td><td>${num(d.quantity)}</td>
-        <td>${money(d.unit_price)}</td><td class="right">${money(d.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="4">TỔNG CỘNG${Number(inv.total_amount) < 0 ? ' (hoàn lại cho khách)' : ''}</td>
-        <td class="right">${money(inv.total_amount)}</td></tr>${forPrint ? '' : `
-        <tr><td colspan="4">Đã thanh toán</td><td class="right">${money(inv.paid)}</td></tr>
-        <tr><td colspan="4">Còn lại</td><td class="right">${money(remaining)}</td></tr>`}</tfoot></table>`;
+  const totalAmount = Number(inv.total_amount);
+  const paidAmount = Number(inv.paid);
 
+  const canPay = !['PAID', 'CANCELLED'].includes(inv.status)
+      && paidAmount === 0;
+
+  const paymentAmount = totalAmount;
+const detailTable = (forPrint) => `
+    <table>
+        <thead>
+            <tr>
+                <th>STT</th>
+                <th>Nội dung</th>
+                <th>Số lượng</th>
+                <th>Đơn giá</th>
+                <th class="right">Thành tiền</th>
+            </tr>
+        </thead>
+
+        <tbody>
+            ${inv.details.map((d, i) => `
+                <tr>
+                    <td>${i + 1}</td>
+                    <td>${esc(d.description.replace(/\s*\(\d+\/\d+\s*ngày\)/i, ''))}</td>
+                    <td>${num(d.quantity)}</td>
+                    <td>${money(d.unit_price)}</td>
+                    <td class="right">${money(d.amount)}</td>
+                </tr>
+            `).join('')}
+        </tbody>
+
+        <tfoot>
+            <tr>
+                <td colspan="4">
+                    TỔNG CỘNG${totalAmount < 0
+                        ? ' (hoàn lại cho khách)'
+                        : ''}
+                </td>
+                <td class="right">${money(totalAmount)}</td>
+            </tr>
+
+            ${forPrint ? '' : `
+                <tr>
+                    <td colspan="4">Đã thanh toán</td>
+                    <td class="right">${money(paidAmount)}</td>
+                </tr>
+            `}
+        </tfoot>
+    </table>
+`;
   const m = modal({
     title: `Hóa đơn ${inv.code}`, wide: true,
     body: `
@@ -102,13 +141,33 @@ export async function openInvoice(id, reload) {
         { label: 'Hình thức', render: (p) => label(p.method) },
         { label: 'Người nhận', key: 'received_by_name' }, { label: 'Ghi chú', key: 'note' },
       ], inv.payments, { empty: 'Chưa có thanh toán' })}
-      ${canPay ? `<h4>${remaining < 0 ? 'Ghi nhận hoàn tiền cho khách' : 'Xác nhận khoản thanh toán'}</h4>
-        <div class="form-grid">
-          ${field('amount', 'Số tiền tất toán một lần (đ)', { type: 'number', value: remaining, required: true, attrs: 'readonly' })}
-          ${selectField('method', 'Hình thức', options(['CASH', 'BANK_TRANSFER']))}
-          ${field('note', 'Ghi chú', { value: remaining < 0 ? 'Hoàn tiền cọc' : '' })}
-        </div>` : ''}`,
-    submitText: remaining < 0 ? 'Xác nhận đã hoàn tiền' : 'Xác nhận thanh toán',
+      ${canPay ? `
+      <h4>
+          ${totalAmount < 0
+              ? 'Ghi nhận hoàn tiền cho khách'
+              : 'Xác nhận thanh toán'}
+      </h4>
+
+      <div class="form-grid">
+          ${field('amount', 'Số tiền thanh toán một lần (đ)', {
+              type: 'number',
+              value: paymentAmount,
+              required: true,
+              attrs: 'readonly'
+          })}
+
+          ${selectField(
+              'method',
+              'Hình thức',
+              options(['CASH', 'BANK_TRANSFER'])
+          )}
+
+          ${field('note', 'Ghi chú', {
+              value: totalAmount < 0 ? 'Hoàn tiền cọc' : ''
+          })}
+      </div>
+      ` : ''}`,
+    submitText: totalAmount < 0 ? 'Xác nhận đã hoàn tiền' : 'Xác nhận thanh toán',
     onSubmit: canPay ? async (d) => {
       const r = await api.post(`/invoices/${id}/payments`, d);
       toast(r.status === 'PAID' ? 'Đã ghi nhận thanh toán đủ' : 'Đã ghi nhận hoàn tiền', 'success');
