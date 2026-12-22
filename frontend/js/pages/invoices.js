@@ -129,7 +129,7 @@ const detailTable = (forPrint) => `
     body: `
       <dl class="info-list">
         <dt>Loại / Kỳ</dt><dd>${badge(inv.type)} ${period(inv.period)}</dd>
-        <dt>Phòng / Khách thuê</dt><dd>${esc(inv.room_code)} – ${esc(inv.tenant_name)} (${esc(inv.tenant_phone)})</dd>
+        <dt>Phòng / Khách thuê / SĐT </dt><dd>${esc(inv.room_code)} – ${esc(inv.tenant_name)} (${esc(inv.tenant_phone)})</dd>
         <dt>Ngày lập / Hạn trả</dt><dd>${date(inv.issue_date)} / ${date(inv.due_date)}</dd>
         <dt>Trạng thái</dt><dd>${badge(inv.status)}</dd>
       </dl>
