@@ -101,10 +101,10 @@ const detailTable = (forPrint) => `
             ${inv.details.map((d, i) => `
                 <tr>
                     <td>${i + 1}</td>
-                    <td>${esc(d.description.replace(/\s*\(\d+\/\d+\s*ngày\)/i, ''))}</td>
+                    <td>${esc(d.description.replace(/\s*\(\d+\/\d+\s*ngày\)/i, '').replace('Khấu trừ tiền cọc', 'Tiền cọc khách đã đóng'))}</td>
                     <td>${num(d.quantity)}</td>
-                    <td>${money(d.unit_price)}</td>
-                    <td class="right">${money(d.amount)}</td>
+                    <td>${money(Math.abs(d.unit_price))}</td>
+                    <td class="right">${Number(d.amount) < 0 ? `Trừ ${money(-d.amount)}` : money(d.amount)}</td>
                 </tr>
             `).join('')}
         </tbody>
