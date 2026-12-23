@@ -4,6 +4,9 @@ import { esc, money, num, date, period, label, badge, table, card, modal, field,
 
 const currentPeriod = () => todayStr().slice(0, 7);
 
+/** Tổng tiền dễ hiểu: số âm nghĩa là hoàn lại cho khách, không hiện dấu trừ. */
+export const totalText = (v) => (Number(v) < 0 ? `Hoàn khách ${money(-v)}` : money(v));
+
 /** Hộp thoại lập hóa đơn hằng tháng: chọn hợp đồng + kỳ -> nhập chỉ số điện nước -> xem trước tổng tiền. */
 async function openCreate(reload) {
   const contracts = await api.get('/contracts?status=ACTIVE');
@@ -109,17 +112,17 @@ const detailTable = (forPrint) => `
         <tfoot>
             <tr>
                 <td colspan="4">
-                    TỔNG CỘNG${totalAmount < 0
-                        ? ' (hoàn lại cho khách)'
-                        : ''}
+                    ${inv.type !== 'SETTLEMENT'
+                        ? 'TỔNG CỘNG'
+                        : totalAmount < 0 ? 'HOÀN LẠI CHO KHÁCH' : 'KHÁCH CẦN TRẢ THÊM'}
                 </td>
-                <td class="right">${money(totalAmount)}</td>
+                <td class="right">${money(Math.abs(totalAmount))}</td>
             </tr>
 
             ${forPrint ? '' : `
                 <tr>
-                    <td colspan="4">Đã thanh toán</td>
-                    <td class="right">${money(paidAmount)}</td>
+                    <td colspan="4">${totalAmount < 0 ? 'Đã hoàn cho khách' : 'Đã thanh toán'}</td>
+                    <td class="right">${money(Math.abs(paidAmount))}</td>
                 </tr>
             `}
         </tfoot>
@@ -138,7 +141,7 @@ const detailTable = (forPrint) => `
       <h4>Lịch sử thanh toán</h4>
       ${table([
         { label: 'Thời gian', render: (p) => date(p.paid_at) },
-        { label: 'Số tiền', render: (p) => money(p.amount), cls: 'right' },
+        { label: 'Số tiền', render: (p) => totalText(p.amount), cls: 'right' },
         { label: 'Hình thức', render: (p) => label(p.method) },
         { label: 'Người nhận', key: 'received_by_name' }, { label: 'Ghi chú', key: 'note' },
       ], inv.payments, { empty: 'Chưa có thanh toán' })}
@@ -150,9 +153,9 @@ const detailTable = (forPrint) => `
       </h4>
 
       <div class="form-grid">
-          ${field('amount', 'Số tiền thanh toán một lần (đ)', {
+          ${field('amount', totalAmount < 0 ? 'Số tiền hoàn cho khách (đ)' : 'Số tiền thanh toán một lần (đ)', {
               type: 'number',
-              value: paymentAmount,
+              value: Math.abs(paymentAmount),
               required: true,
               attrs: 'readonly'
           })}
@@ -170,7 +173,7 @@ const detailTable = (forPrint) => `
       ` : ''}`,
     submitText: totalAmount < 0 ? 'Xác nhận đã hoàn tiền' : 'Xác nhận thanh toán',
     onSubmit: canPay ? async (d) => {
-      const r = await api.post(`/invoices/${id}/payments`, d);
+      const r = await api.post(`/invoices/${id}/payments`, { ...d, amount: paymentAmount }); // hệ thống lưu tiền hoàn là số âm
       toast(r.status === 'PAID' ? 'Đã ghi nhận thanh toán đủ' : 'Đã ghi nhận hoàn tiền', 'success');
       if (reload) await reload();
     } : undefined,
@@ -207,8 +210,8 @@ export default {
         { label: 'Phòng', key: 'room_code' },
         { label: 'Khách thuê', key: 'tenant_name' },
         { label: 'Hạn trả', render: (r) => date(r.due_date) },
-        { label: 'Tổng tiền', render: (r) => money(r.total_amount), cls: 'right' },
-        { label: 'Đã trả', render: (r) => money(r.paid), cls: 'right' },
+        { label: 'Tổng tiền', render: (r) => totalText(r.total_amount), cls: 'right' },
+        { label: 'Đã trả', render: (r) => totalText(r.paid), cls: 'right' },
         { label: 'Trạng thái', render: (r) => badge(r.status) },
       ], rows, {
         empty: 'Không có hóa đơn',

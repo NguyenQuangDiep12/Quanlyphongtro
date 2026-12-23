@@ -1,7 +1,7 @@
 // Trả phòng (Chức năng 3)
 import { api, session } from '../api.js';
 import { esc, money, date, badge, table, card, modal, field, selectField, options, onAction, toast, confirmBox, todayStr } from '../ui.js';
-import { openInvoice } from './invoices.js';
+import { openInvoice, totalText } from './invoices.js';
 
 async function openCreate(reload) {
   const contracts = await api.get('/contracts?status=ACTIVE');
@@ -24,7 +24,7 @@ async function openCreate(reload) {
         notes: row.querySelector('[data-check-notes]').value,
       }));
       const r = await api.post('/terminations', { ...d, readings, equipment_checks });
-      toast(`Đã lập hóa đơn tất toán ${r.invoice_code}: ${money(r.invoice_total)} – chờ Chủ trọ duyệt`, 'success');
+      toast(`Đã lập hóa đơn tất toán ${r.invoice_code}: ${totalText(r.invoice_total)} – chờ Chủ trọ duyệt`, 'success');
       await reload();
     },
   });
@@ -66,7 +66,7 @@ export default {
         { label: 'Khách thuê', key: 'tenant_name' },
         { label: 'Ngày trả', render: (r) => date(r.move_out_date) },
         { label: 'Bồi thường', render: (r) => money(r.damage_fee), cls: 'right' },
-        { label: 'Tất toán', render: (r) => `${money(r.invoice_total)}<br>${badge(r.invoice_status)}`, cls: 'right' },
+        { label: 'Tất toán', render: (r) => `${totalText(r.invoice_total)}<br>${badge(r.invoice_status)}`, cls: 'right' },
         { label: 'Trạng thái', render: (r) => badge(r.status) },
       ], rows, {
         empty: 'Chưa có yêu cầu trả phòng',
