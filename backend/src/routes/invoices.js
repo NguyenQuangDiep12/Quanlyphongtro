@@ -55,13 +55,9 @@ router.get('/prepare', wrap(async (req, res) => {
 }));
 
 /** Tiền phòng của kỳ; tháng đầu vào ở giữa tháng thì tính theo số ngày. */
+/** Tiền phòng của kỳ: luôn tính trọn 1 tháng, không chia theo số ngày ở. */
 function rentLine(contract, period) {
   const label = `Tiền phòng tháng ${period.slice(5)}/${period.slice(0, 4)}`;
-  const dim = daysInMonth(period);
-  if (contract.start_date.slice(0, 7) === period && Number(contract.start_date.slice(8, 10)) > 1) {
-    const days = dim - Number(contract.start_date.slice(8, 10)) + 1;
-    return { description: `${label} (${days}/${dim} ngày)`, quantity: Math.round((days / dim) * 100) / 100, unit_price: contract.rent_price };
-  }
   return { description: label, quantity: 1, unit_price: contract.rent_price };
 }
 
