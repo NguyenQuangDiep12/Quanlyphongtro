@@ -1,7 +1,7 @@
 // Trả phòng - tất toán - biên bản kết thúc hợp đồng (Chức năng 3)
 const router = require('express').Router();
 const { query, queryOne, transaction, pool } = require('../db');
-const { wrap, requireFields, requireDate, toNumber, badRequest, notFound, conflict, today, addDays } = require('../utils/http');
+const { wrap, requireFields, requireDate, toNumber, oneOf, badRequest, notFound, conflict, today, addDays } = require('../utils/http');
 const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 

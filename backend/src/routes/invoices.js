@@ -1,7 +1,7 @@
 // Hóa đơn và thanh toán định kỳ (Chức năng 5)
 const router = require('express').Router();
 const { query, queryOne, transaction, pool } = require('../db');
-const { wrap, requireFields, toNumber, oneOf, badRequest, notFound, conflict, today, addDays, isDate } = require('../utils/http');
+const { wrap, requireFields, toNumber, oneOf, badRequest, notFound, conflict, today, addDays, isDate, AppError } = require('../utils/http');
 const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 
@@ -13,7 +13,6 @@ const SELECT = `SELECT i.*, c.code AS contract_code, r.room_code, t.full_name AS
                   JOIN tenants t ON t.id = c.tenant_id`;
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-const daysInMonth = (period) => new Date(Date.UTC(+period.slice(0, 4), +period.slice(5, 7), 0)).getUTCDate();
 
 // GET /api/invoices?status=&period=&type=&contract_id=&q=
 router.get('/', wrap(async (req, res) => {
@@ -54,7 +53,6 @@ router.get('/prepare', wrap(async (req, res) => {
   }
 }));
 
-/** Tiền phòng của kỳ; tháng đầu vào ở giữa tháng thì tính theo số ngày. */
 /** Tiền phòng của kỳ: luôn tính trọn 1 tháng, không chia theo số ngày ở. */
 function rentLine(contract, period) {
   const label = `Tiền phòng tháng ${period.slice(5)}/${period.slice(0, 4)}`;
@@ -112,7 +110,7 @@ router.get('/:id', wrap(async (req, res) => {
   res.json(inv);
 }));
 
-// POST /api/invoices/:id/payments { amount, method, note } - Nhân viên xác nhận khoản thanh toán
+// POST /api/invoices/:id/payments { amount, method, note } - Xác nhận thanh toán (hóa đơn tháng: chỉ Chủ trọ)
 router.post('/:id/payments', wrap(async (req, res) => {
   requireFields(req.body, ['amount']);
   const method = oneOf(req.body.method || 'CASH', ['CASH', 'BANK_TRANSFER'], 'Hình thức thanh toán');
@@ -120,6 +118,9 @@ router.post('/:id/payments', wrap(async (req, res) => {
   const result = await transaction(async (conn) => {
     const [[inv]] = await conn.query('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!inv) throw notFound('Không tìm thấy hóa đơn');
+    if (inv.type === 'MONTHLY' && req.user.role !== 'OWNER') {
+      throw new AppError(403, 'Chỉ Chủ trọ được duyệt thanh toán hóa đơn tháng');
+    }
     if (inv.status === 'CANCELLED') throw conflict('Hóa đơn đã bị hủy');
     if (inv.status === 'PAID') throw conflict('Hóa đơn đã được thanh toán đủ');
     const [[{ paid }]] = await conn.query('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE invoice_id = ?', [inv.id]);

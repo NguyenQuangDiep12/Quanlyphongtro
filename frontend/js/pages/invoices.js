@@ -78,7 +78,8 @@ export async function openInvoice(id, reload) {
   const paidAmount = Number(inv.paid);
 
   const canPay = !['PAID', 'CANCELLED'].includes(inv.status)
-      && paidAmount === 0;
+      && paidAmount === 0
+      && (session.isOwner() || inv.type !== 'MONTHLY'); // hóa đơn tháng: chỉ Chủ trọ duyệt
 
   const paymentAmount = totalAmount;
 const detailTable = (forPrint) => `
@@ -211,8 +212,11 @@ export default {
         { label: 'Trạng thái', render: (r) => badge(r.status) },
       ], rows, {
         empty: 'Không có hóa đơn',
-        actions: (r) => `<button class="btn btn-sm ${['UNPAID', 'PARTIAL'].includes(r.status) ? 'btn-primary' : ''}" data-action="view" data-id="${r.id}">
-          ${['UNPAID', 'PARTIAL'].includes(r.status) ? 'Thu tiền' : 'Xem'}</button>`,
+        actions: (r) => {
+          const canPay = ['UNPAID', 'PARTIAL'].includes(r.status) && (session.isOwner() || r.type !== 'MONTHLY');
+          const text = canPay ? (r.type === 'MONTHLY' ? 'Duyệt' : 'Thu tiền') : 'Xem';
+          return `<button class="btn btn-sm ${canPay ? 'btn-primary' : ''}" data-action="view" data-id="${r.id}">${text}</button>`;
+        },
         footer: `<tfoot><tr><td colspan="6">Tổng (${rows.length} hóa đơn)</td><td class="right">${money(sum('total_amount'))}</td><td class="right">${money(sum('paid'))}</td><td colspan="2"></td></tr></tfoot>`,
       });
     };
