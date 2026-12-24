@@ -99,3 +99,32 @@ Mọi API (trừ đăng nhập và health) đều cần header `Authorization: B
 | Trả phòng | `GET/POST /api/terminations`, `GET /api/terminations/prepare`, `POST /api/terminations/:id/(approve|reject|complete)` |
 | Báo cáo | `GET /api/reports/(summary|revenue|debts|rooms)` |
 | Nhân viên | `GET/POST /api/users`, `PUT /api/users/:id`, `PATCH /api/users/:id/status`, `POST /api/users/:id/reset-password` |
+
+## Luồng nghiệp vụ workflow hệ thống
+# Luồng nghiệp vụ workflow hệ thống
+
+## Luồng 1: Tiếp nhận khách thuê phòng
+
+### 1. Sơ đồ quy trình nghiệp vụ (Flowchart)
+
+#### 1.1. Quy trình nhân viên tiếp nhận khách thuê
+![Sơ đồ nhân viên tiếp nhận khách thuê](docs/Workflow/L1/NV_Tiepnhankhach.png)
+
+#### 1.2. Quy trình chủ trọ xác nhận duyệt phiếu hợp đồng thuê trọ
+![Sơ đồ chủ trọ xác nhận duyệt phiếu hợp đồng thuê trọ](docs/Workflow/L1/CTXacnhanduyet.png)
+
+---
+
+### 2. Chi tiết từng bước thực hiện
+
+#### Bước 1: Nhân viên tạo thông tin khách thuê mới
+![Nhân viên tạo thông tin khách thuê mới](docs/Workflow/L1/ThemThongtinkhachthue.png)
+
+#### Bước 2: Nhân viên tạo phiếu đăng ký thuê phòng & hợp đồng
+![Nhân viên tạo phiếu đăng ký thuê phòng](docs/Workflow/L1/Lapphieuthuephongtro.png)
+
+#### Bước 3: Phiếu được tạo chờ chủ trọ duyệt
+![Phiếu được tạo chờ chủ trọ duyệt](docs/Workflow/L1/Choduyetphieu.png)
+
+#### Bước 4: Chủ trọ duyệt và ký hợp đồng
+![Chủ trọ duyệt và ký hợp đồng](docs/Workflow/L1/Duyetphieuthuephong.png)
