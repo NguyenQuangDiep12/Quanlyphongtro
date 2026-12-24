@@ -70,7 +70,7 @@ function monthsBetween(from, to) {
 
 /**
  * Dòng chi tiết hóa đơn tất toán: mọi tháng chưa lập hóa đơn (tiền phòng + dịch vụ cố định),
- * tiền phòng tháng trả phòng tính theo ngày ở, điện nước, bồi thường và khấu trừ cọc.
+ * tiền phòng tính tròn theo mốc tháng (tháng trả phòng tính đủ 1 tháng), điện nước, bồi thường và khấu trừ cọc.
  */
 async function settlementLines(conn, c, { move_out_date: moveOut, readings, damage, note }) {
   const last = moveOut.slice(0, 7);
@@ -84,15 +84,7 @@ async function settlementLines(conn, c, { move_out_date: moveOut, readings, dama
   for (const period of monthsBetween(c.start_date.slice(0, 7), last)) {
     if (billed.has(period)) continue;
     const label = `${period.slice(5)}/${period.slice(0, 4)}`;
-    if (period === last) {
-      const dim = new Date(Date.UTC(+period.slice(0, 4), +period.slice(5, 7), 0)).getUTCDate();
-      const fromDay = c.start_date.slice(0, 7) === period ? Number(c.start_date.slice(8, 10)) : 1;
-      const days = Number(moveOut.slice(8, 10)) - fromDay + 1;
-      // Tính tiền từ số ngày rồi mới làm tròn đồng (không làm tròn hệ số)
-      lines.push({ description: `Tiền phòng ${days}/${dim} ngày tháng ${label}`, quantity: 1, unit_price: Math.round((Number(c.rent_price) * days) / dim) });
-    } else {
-      lines.push({ description: `Tiền phòng tháng ${label}`, quantity: 1, unit_price: c.rent_price });
-    }
+    lines.push({ description: `Tiền phòng tháng ${label}`, quantity: 1, unit_price: c.rent_price });
     for (const s of fixed) lines.push({ service_id: s.id, description: `${s.name} tháng ${label}`, quantity: 1, unit_price: s.unit_price });
   }
   lines.push(...(await billing.meteredLines(conn, c.room_id, readings)));
