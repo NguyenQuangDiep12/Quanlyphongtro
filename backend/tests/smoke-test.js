@@ -59,18 +59,18 @@ async function login(username) {
 
   console.log('3. Thanh toán định kỳ (CN5)');
   const prep = (await call(staff, 'GET', `/invoices/prepare?contract_id=${contract.id}&period=2026-11`)).data;
-  check('Gợi ý tiền phòng lẻ ngày tháng đầu', prep.rent && prep.rent.quantity < 1, JSON.stringify(prep.rent));
-  const readings = Object.fromEntries(prep.metered.map((s) => [s.id, { old_index: 0, new_index: s.id === 1 ? 50 : 3 }]));
+  check('Hóa đơn tháng tính trọn tiền phòng', prep.rent && prep.rent.quantity === 1, JSON.stringify(prep.rent));
+  const readings = Object.fromEntries(prep.metered.map((s) => [s.id, { new_index: s.id === 1 ? 50 : 3 }]));
   check('Chỉ số mới nhỏ hơn cũ bị từ chối', (await call(staff, 'POST', '/invoices', { contract_id: contract.id, period: '2026-11', readings: { 1: { old_index: 10, new_index: 5 }, 2: { new_index: 1 } } })).status === 400);
   const inv = (await call(staff, 'POST', '/invoices', { contract_id: contract.id, period: '2026-11', readings })).data;
   const expected = Math.round(prep.rent.quantity * prep.rent.unit_price) + 50 * 3000 + 3 * 10000 + 150000 + 150000;
   check('Lập hóa đơn tháng đúng tổng tiền', inv.total === expected, `${inv.total} != ${expected}`);
   check('Không lập trùng kỳ', (await call(staff, 'POST', '/invoices', { contract_id: contract.id, period: '2026-11', readings })).status === 409);
-  check('Thu vượt số nợ bị từ chối', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total + 1 })).status === 400);
-  check('Thanh toán một phần bị từ chối', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: 1000000 })).status === 400);
-  const p1 = await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total, method: 'BANK_TRANSFER' });
+  check('Thu vượt số nợ bị từ chối', (await call(owner, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total + 1 })).status === 400);
+  check('Thanh toán một phần bị từ chối', (await call(owner, 'POST', `/invoices/${inv.id}/payments`, { amount: 1000000 })).status === 400);
+  const p1 = await call(owner, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total, method: 'BANK_TRANSFER' });
   check('Thanh toán đủ một lần -> PAID', p1.status === 201 && p1.data.status === 'PAID', JSON.stringify(p1.data));
-  check('Không ghi nhận giao dịch lần hai', (await call(staff, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total })).status === 409);
+  check('Không ghi nhận giao dịch lần hai', (await call(owner, 'POST', `/invoices/${inv.id}/payments`, { amount: inv.total })).status === 409);
 
   console.log('4. Trả phòng (CN3)');
   const termPrep = (await call(staff, 'GET', `/terminations/prepare?contract_id=${contract.id}`)).data;

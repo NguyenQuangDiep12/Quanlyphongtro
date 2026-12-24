@@ -9,7 +9,7 @@ export const totalText = (v) => (Number(v) < 0 ? `Hoàn khách ${money(-v)}` : m
 
 /** Hộp thoại lập hóa đơn hằng tháng: chọn hợp đồng + kỳ -> nhập chỉ số điện nước -> xem trước tổng tiền. */
 async function openCreate(reload) {
-  const contracts = await api.get('/contracts?status=ACTIVE');
+  const contracts = (await api.get('/contracts?status=ACTIVE')).filter((c) => !c.has_termination);
   if (!contracts.length) return toast('Chưa có hợp đồng nào đang hiệu lực', 'error');
   const m = modal({
     title: 'Lập hóa đơn hằng tháng', wide: true, submitText: 'Lập hóa đơn',
@@ -82,6 +82,7 @@ export async function openInvoice(id, reload) {
 
   const canPay = !['PAID', 'CANCELLED'].includes(inv.status)
       && paidAmount === 0
+      && (inv.type !== 'SETTLEMENT' || inv.termination_status === 'APPROVED')
       && (session.isOwner() || inv.type !== 'MONTHLY'); // hóa đơn tháng: chỉ Chủ trọ duyệt
 
   const paymentAmount = totalAmount;
@@ -101,10 +102,10 @@ const detailTable = (forPrint) => `
             ${inv.details.map((d, i) => `
                 <tr>
                     <td>${i + 1}</td>
-                    <td>${esc(d.description.replace(/\s*\(\d+\/\d+\s*ngày\)/i, '').replace('Khấu trừ tiền cọc', 'Tiền cọc khách đã đóng'))}</td>
+                    <td>${esc(d.description.replace(/\s*\(\d+\/\d+\s*ngày\)/i, '').replace('Khấu trừ tiền cọc', 'Trừ tiền cọc khách đã đóng'))}</td>
                     <td>${num(d.quantity)}</td>
-                    <td>${money(Math.abs(d.unit_price))}</td>
-                    <td class="right">${Number(d.amount) < 0 ? `${money(-d.amount)}` : money(d.amount)}</td>
+                    <td>${money(d.unit_price)}</td>
+                    <td class="right">${money(d.amount)}</td>
                 </tr>
             `).join('')}
         </tbody>
@@ -132,7 +133,7 @@ const detailTable = (forPrint) => `
     title: `Hóa đơn ${inv.code}`, wide: true,
     body: `
       <dl class="info-list">
-        <dt>Loại thanh toán / Kỳ thanh toán</dt><dd>${badge(inv.type)} ${period(inv.period)}</dd>
+        <dt>Loại thanh toán / Kỳ thanh toán</dt><dd>${badge(inv.type)} ${inv.period ? period(inv.period) : ''}</dd>
         <dt>Phòng / Khách thuê / SĐT </dt><dd>${esc(inv.room_code)} – ${esc(inv.tenant_name)} (${esc(inv.tenant_phone)})</dd>
         <dt>Ngày lập / Hạn trả</dt><dd>${date(inv.issue_date)} / ${date(inv.due_date)}</dd>
         <dt>Trạng thái</dt><dd>${badge(inv.status)}</dd>
@@ -145,6 +146,7 @@ const detailTable = (forPrint) => `
         { label: 'Hình thức', render: (p) => label(p.method) },
         { label: 'Người nhận', key: 'received_by_name' }, { label: 'Ghi chú', key: 'note' },
       ], inv.payments, { empty: 'Chưa có thanh toán' })}
+      ${inv.termination_status === 'PENDING_APPROVAL' ? '<div class="alert">Chờ Chủ trọ duyệt tất toán, chưa thu tiền hoặc hoàn cọc được.</div>' : ''}
       ${canPay ? `
       <h4>
           ${totalAmount < 0
@@ -216,8 +218,9 @@ export default {
       ], rows, {
         empty: 'Không có hóa đơn',
         actions: (r) => {
-          const canPay = ['UNPAID', 'PARTIAL'].includes(r.status) && (session.isOwner() || r.type !== 'MONTHLY');
-          const text = canPay ? (r.type === 'MONTHLY' ? 'Duyệt' : 'Thu tiền') : 'Xem';
+          const canPay = ['UNPAID', 'PARTIAL'].includes(r.status) && (session.isOwner() || r.type !== 'MONTHLY')
+            && (r.type !== 'SETTLEMENT' || r.termination_status === 'APPROVED');
+          const text = canPay ? (r.type === 'MONTHLY' ? 'Duyệt' : Number(r.total_amount) < 0 ? 'Hoàn cọc' : 'Thu tiền') : 'Xem';
           return `<button class="btn btn-sm ${canPay ? 'btn-primary' : ''}" data-action="view" data-id="${r.id}">${text}</button>`;
         },
         footer: `<tfoot><tr><td colspan="6">Tổng (${rows.length} hóa đơn)</td><td class="right">${money(sum('total_amount'))}</td><td class="right">${money(sum('paid'))}</td><td colspan="2"></td></tr></tfoot>`,

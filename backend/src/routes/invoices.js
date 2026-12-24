@@ -6,6 +6,7 @@ const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 
 const SELECT = `SELECT i.*, c.code AS contract_code, r.room_code, t.full_name AS tenant_name, t.phone AS tenant_phone,
+                       (SELECT x.status FROM terminations x WHERE x.settlement_invoice_id = i.id) AS termination_status,
                        COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) AS paid
                   FROM invoices i
                   JOIN contracts c ON c.id = i.contract_id
@@ -73,6 +74,8 @@ router.post('/', wrap(async (req, res) => {
     if (!c) throw notFound('Không tìm thấy hợp đồng');
     if (c.status !== 'ACTIVE') throw conflict('Chỉ lập hóa đơn cho hợp đồng đang hiệu lực');
     if (b.period < c.start_date.slice(0, 7) || b.period > c.end_date.slice(0, 7)) throw badRequest('Kỳ hóa đơn nằm ngoài thời hạn hợp đồng');
+    const [[leaving]] = await conn.query('SELECT id FROM terminations WHERE contract_id = ?', [c.id]);
+    if (leaving) throw conflict('Hợp đồng đang làm thủ tục trả phòng, không lập thêm hóa đơn tháng');
     const [[dup]] = await conn.query(
       "SELECT id FROM invoices WHERE contract_id = ? AND type = 'MONTHLY' AND period = ? AND status <> 'CANCELLED'",
       [c.id, b.period],
@@ -123,6 +126,10 @@ router.post('/:id/payments', wrap(async (req, res) => {
     }
     if (inv.status === 'CANCELLED') throw conflict('Hóa đơn đã bị hủy');
     if (inv.status === 'PAID') throw conflict('Hóa đơn đã được thanh toán đủ');
+    if (inv.type === 'SETTLEMENT') {
+      const [[m]] = await conn.query('SELECT status FROM terminations WHERE settlement_invoice_id = ? FOR UPDATE', [inv.id]);
+      if (!m || m.status !== 'APPROVED') throw conflict('Chủ trọ cần duyệt tất toán trước khi thu tiền hoặc hoàn cọc');
+    }
     const [[{ paid }]] = await conn.query('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE invoice_id = ?', [inv.id]);
     if (Number(paid) !== 0) throw conflict('Hóa đơn đã có giao dịch; không hỗ trợ thanh toán nhiều lần');
     const remaining = Number(inv.total_amount) - Number(paid);

@@ -47,6 +47,78 @@ router.get('/prepare', wrap(async (req, res) => {
   }
 }));
 
+// Ngày trả phòng được đăng ký trước tối đa bấy nhiêu ngày
+const MAX_NOTICE_DAYS = 30;
+
+function checkMoveOutDate(contract, moveOut) {
+  requireDate(moveOut, 'Ngày trả phòng');
+  if (moveOut < contract.start_date) throw badRequest('Ngày trả phòng trước ngày bắt đầu hợp đồng');
+  if (moveOut > addDays(today(), MAX_NOTICE_DAYS)) throw badRequest(`Ngày trả phòng chỉ được sau hôm nay tối đa ${MAX_NOTICE_DAYS} ngày`);
+}
+
+/** Các tháng 'YYYY-MM' từ tháng bắt đầu đến tháng kết thúc (tính cả hai đầu). */
+function monthsBetween(from, to) {
+  const months = [];
+  let [y, m] = from.split('-').map(Number);
+  for (let p = from; p <= to; p = `${y}-${String(m).padStart(2, '0')}`) {
+    months.push(p);
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return months;
+}
+
+/**
+ * Dòng chi tiết hóa đơn tất toán: mọi tháng chưa lập hóa đơn (tiền phòng + dịch vụ cố định),
+ * tiền phòng tháng trả phòng tính theo ngày ở, điện nước, bồi thường và khấu trừ cọc.
+ */
+async function settlementLines(conn, c, { move_out_date: moveOut, readings, damage, note }) {
+  const last = moveOut.slice(0, 7);
+  const [billedRows] = await conn.query(
+    "SELECT period FROM invoices WHERE contract_id = ? AND type = 'MONTHLY' AND status <> 'CANCELLED'", [c.id]);
+  const billed = new Set(billedRows.map((r) => r.period));
+  const [fixed] = await conn.query(
+    "SELECT s.* FROM contract_services cs JOIN services s ON s.id = cs.service_id WHERE cs.contract_id = ? AND s.status = 'ACTIVE'", [c.id]);
+
+  const lines = [];
+  for (const period of monthsBetween(c.start_date.slice(0, 7), last)) {
+    if (billed.has(period)) continue;
+    const label = `${period.slice(5)}/${period.slice(0, 4)}`;
+    if (period === last) {
+      const dim = new Date(Date.UTC(+period.slice(0, 4), +period.slice(5, 7), 0)).getUTCDate();
+      const fromDay = c.start_date.slice(0, 7) === period ? Number(c.start_date.slice(8, 10)) : 1;
+      const days = Number(moveOut.slice(8, 10)) - fromDay + 1;
+      // Tính tiền từ số ngày rồi mới làm tròn đồng (không làm tròn hệ số)
+      lines.push({ description: `Tiền phòng ${days}/${dim} ngày tháng ${label}`, quantity: 1, unit_price: Math.round((Number(c.rent_price) * days) / dim) });
+    } else {
+      lines.push({ description: `Tiền phòng tháng ${label}`, quantity: 1, unit_price: c.rent_price });
+    }
+    for (const s of fixed) lines.push({ service_id: s.id, description: `${s.name} tháng ${label}`, quantity: 1, unit_price: s.unit_price });
+  }
+  lines.push(...(await billing.meteredLines(conn, c.room_id, readings)));
+  if (damage > 0) lines.push({ description: `Bồi thường hư hỏng: ${note || 'thiết bị'}`.slice(0, 255), quantity: 1, unit_price: damage });
+  lines.push({ description: 'Khấu trừ tiền cọc', quantity: 1, unit_price: -Number(c.deposit_amount) });
+  return lines;
+}
+
+// POST /api/terminations/preview - tính thử hóa đơn tất toán, không ghi dữ liệu
+router.post('/preview', wrap(async (req, res) => {
+  const b = req.body;
+  requireFields(b, ['contract_id', 'move_out_date']);
+  const damage = toNumber(b.damage_fee || 0, 'Tiền bồi thường');
+  const c = await queryOne('SELECT * FROM contracts WHERE id = ?', [b.contract_id]);
+  if (!c) throw notFound('Không tìm thấy hợp đồng');
+  checkMoveOutDate(c, b.move_out_date);
+  const conn = await pool.getConnection();
+  try {
+    const lines = await settlementLines(conn, c, { move_out_date: b.move_out_date, readings: b.readings, damage, note: b.equipment_note });
+    const priced = lines.map((l) => ({ ...l, amount: Math.round(l.quantity * l.unit_price) }));
+    res.json({ lines: priced, total: priced.reduce((sum, l) => sum + l.amount, 0) });
+  } finally {
+    conn.release();
+  }
+}));
+
 // POST /api/terminations { contract_id, move_out_date, readings, damage_fee, equipment_note }
 router.post('/', wrap(async (req, res) => {
   const b = req.body;
@@ -60,7 +132,7 @@ router.post('/', wrap(async (req, res) => {
     const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ? FOR UPDATE', [b.contract_id]);
     if (!c) throw notFound('Không tìm thấy hợp đồng');
     if (c.status !== 'ACTIVE') throw conflict('Hợp đồng không ở trạng thái hiệu lực');
-    if (b.move_out_date < c.start_date) throw badRequest('Ngày trả phòng trước ngày bắt đầu hợp đồng');
+    checkMoveOutDate(c, b.move_out_date);
     const [[open]] = await conn.query("SELECT id FROM terminations WHERE contract_id = ?", [c.id]);
     if (open) throw conflict('Hợp đồng này đã có yêu cầu trả phòng');
     // Khách chỉ được trả phòng khi đã thanh toán hết các hóa đơn tháng
@@ -90,26 +162,7 @@ router.post('/', wrap(async (req, res) => {
       }
     }
 
-    const lines = [];
-    // Tiền phòng những ngày ở của tháng trả phòng (nếu tháng đó chưa lập hóa đơn)
-    const period = b.move_out_date.slice(0, 7);
-    const [[billed]] = await conn.query(
-      "SELECT id FROM invoices WHERE contract_id = ? AND type = 'MONTHLY' AND period = ? AND status <> 'CANCELLED'",
-      [c.id, period],
-    );
-    if (!billed) {
-      const dim = new Date(Date.UTC(+period.slice(0, 4), +period.slice(5, 7), 0)).getUTCDate();
-      const fromDay = c.start_date.slice(0, 7) === period ? Number(c.start_date.slice(8, 10)) : 1;
-      const days = Number(b.move_out_date.slice(8, 10)) - fromDay + 1;
-      lines.push({
-        description: `Tiền phòng ${days} ngày tháng ${period.slice(5)}/${period.slice(0, 4)}`,
-        quantity: Math.round((days / dim) * 100) / 100,
-        unit_price: c.rent_price,
-      });
-    }
-    lines.push(...(await billing.meteredLines(conn, c.room_id, b.readings)));
-    if (damage > 0) lines.push({ description: `Bồi thường hư hỏng: ${b.equipment_note || 'thiết bị'}`, quantity: 1, unit_price: damage });
-    lines.push({ description: 'Khấu trừ tiền cọc', quantity: 1, unit_price: -Number(c.deposit_amount) });
+    const lines = await settlementLines(conn, c, { move_out_date: b.move_out_date, readings: b.readings, damage, note: b.equipment_note });
 
     const inv = await billing.insertInvoice(conn, {
       contract_id: c.id, type: 'SETTLEMENT', period: null, issue_date: today(),
@@ -156,6 +209,19 @@ router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
     const [[m]] = await conn.query('SELECT * FROM terminations WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!m) throw notFound();
     if (m.status !== 'PENDING_APPROVAL') throw conflict('Yêu cầu không ở trạng thái chờ duyệt');
+    const [[{ n: paidCount }]] = await conn.query('SELECT COUNT(*) AS n FROM payments WHERE invoice_id = ?', [m.settlement_invoice_id]);
+    if (paidCount > 0) throw conflict('Hóa đơn tất toán đã có giao dịch, không thể từ chối');
+    // Phiếu sửa chữa do chính lần kiểm tra này tạo và chưa ai xử lý -> hủy, trả thiết bị về "Tốt"
+    const [tickets] = await conn.query(
+      `SELECT mr.id, mr.room_equipment_id FROM maintenance_records mr
+         JOIN termination_equipment_checks x ON x.room_equipment_id = mr.room_equipment_id AND x.termination_id = ?
+        WHERE mr.status = 'REPORTED' AND mr.created_at >= ? AND mr.description LIKE 'Phát hiện khi kiểm tra trả phòng%'`,
+      [m.id, m.created_at]);
+    for (const t of tickets) {
+      await conn.query('DELETE FROM maintenance_records WHERE id = ?', [t.id]);
+      await conn.query("UPDATE room_equipments SET `condition` = 'GOOD' WHERE id = ? AND `condition` = 'BROKEN'", [t.room_equipment_id]);
+    }
+    await conn.query('DELETE FROM termination_equipment_checks WHERE termination_id = ?', [m.id]);
     await conn.query('DELETE FROM terminations WHERE id = ?', [m.id]);
     await conn.query("UPDATE invoices SET status = 'CANCELLED' WHERE id = ?", [m.settlement_invoice_id]);
   });
@@ -174,7 +240,10 @@ router.post('/:id/complete', wrap(async (req, res) => {
         ? 'Khách chưa thanh toán đủ hóa đơn tất toán'
         : 'Chưa ghi nhận hoàn tiền cọc cho khách');
     }
-    const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ?', [m.contract_id]);
+    const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ? FOR UPDATE', [m.contract_id]);
+    const [[debt]] = await conn.query(
+      "SELECT COUNT(*) AS n FROM invoices WHERE contract_id = ? AND status IN ('UNPAID','PARTIAL')", [c.id]);
+    if (debt.n > 0) throw conflict('Khách còn hóa đơn chưa thanh toán, cần thu đủ trước khi lập biên bản');
     await conn.query("UPDATE contracts SET status = 'ENDED' WHERE id = ?", [c.id]);
     await conn.query("UPDATE rooms SET status = 'AVAILABLE' WHERE id = ?", [c.room_id]);
     await conn.query("UPDATE terminations SET status = 'COMPLETED', completed_at = NOW() WHERE id = ?", [m.id]);

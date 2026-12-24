@@ -5,7 +5,8 @@ const { wrap, requireFields, requireDate, toNumber, badRequest, notFound, confli
 const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 
-const SELECT = `SELECT c.*, t.full_name AS tenant_name, t.identity_number, t.phone AS tenant_phone,
+const SELECT = `SELECT c.*, (SELECT COUNT(*) FROM terminations x WHERE x.contract_id = c.id) AS has_termination,
+                       t.full_name AS tenant_name, t.identity_number, t.phone AS tenant_phone,
                        r.room_code, g.code AS registration_code, g.deposit_paid_at,
                        deposit_receiver.full_name AS deposit_received_by_name,
                        u.full_name AS created_by_name, a.full_name AS approved_by_name

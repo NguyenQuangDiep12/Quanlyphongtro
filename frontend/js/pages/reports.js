@@ -49,6 +49,7 @@ export default {
             { label: 'Tháng', render: (m) => `T${m.month}` },
             { label: 'Phát sinh hóa đơn', render: (m) => money(m.billed), cls: 'right' },
             { label: 'Thực thu', render: (m) => money(m.collected), cls: 'right' },
+            { label: 'Cọc thu vào', render: (m) => money(m.deposit), cls: 'right' },
             { label: 'Hoàn cọc', render: (m) => money(m.refund), cls: 'right' },
             { label: 'Chi sửa chữa thực tế', render: (m) => m.maintenance_cost_entries ? money(m.maintenance_cost) : 'Chưa ghi nhận', cls: 'right' },
             { label: 'Thu ròng', render: (m) => `<b>${money(m.net)}</b>`, cls: 'right' },
@@ -58,13 +59,14 @@ export default {
             <div class="grid grid-5">
               <div class="card stat"><div class="label">Tổng phát sinh hóa đơn</div><div class="value">${money(totals.billed)}</div></div>
               <div class="card stat green"><div class="label">Tổng thực thu</div><div class="value">${money(totals.collected)}</div></div>
+              <div class="card stat"><div class="label">Tổng cọc thu vào</div><div class="value">${money(totals.deposit)}</div></div>
               <div class="card stat orange"><div class="label">Tổng hoàn cọc</div><div class="value">${money(totals.refund)}</div></div>
                 <div class="card stat red"><div class="label">Chi sửa chữa thực tế đã ghi nhận</div><div class="value">${money(totals.maintenance_cost)}</div></div>
               <div class="card stat blue"><div class="label">Thu ròng theo dòng tiền</div><div class="value">${money(totals.net)}</div></div>
             </div>
             ${card(`Dòng tiền và hóa đơn năm ${year}`, `<div class="card-body">
-              ${rev.months.every((m) => m.billed === 0 && m.collected === 0) ? '<div class="empty">Năm này chưa có hóa đơn hoặc khoản thu.</div>' : '<div class="chart-scroll"><div class="chart-inner"><canvas data-revenue-chart aria-label="Biểu đồ phát sinh hóa đơn và thực thu theo tháng"></canvas></div></div>'}
-                <p class="muted">Thực thu − hoàn cọc − chi sửa chữa thực tế. Chi phí chỉ gồm số thực tế được nhập khi hoàn tất phiếu; phiếu cũ hoặc phiếu hoàn tất chưa có số liệu không được suy từ dự toán. Đây là dòng tiền theo các khoản đang theo dõi, không phải lợi nhuận kế toán.</p>
+              ${rev.months.every((m) => m.billed === 0 && m.collected === 0 && m.deposit === 0) ? '<div class="empty">Năm này chưa có hóa đơn hoặc khoản thu.</div>' : '<div class="chart-scroll"><div class="chart-inner"><canvas data-revenue-chart aria-label="Biểu đồ phát sinh hóa đơn và thực thu theo tháng"></canvas></div></div>'}
+                <p class="muted">Thu ròng = thực thu + cọc thu vào − hoàn cọc − chi sửa chữa thực tế. Chi phí chỉ gồm số thực tế được nhập khi hoàn tất phiếu; phiếu cũ hoặc phiếu hoàn tất chưa có số liệu không được suy từ dự toán. Đây là dòng tiền theo các khoản đang theo dõi, không phải lợi nhuận kế toán.</p>
               ${financeTables.revenueTable}</div>`) }
             ${card(`Công nợ phải thu (${debts.length})`, financeTables.debtTable)}`;
         }
@@ -91,7 +93,7 @@ export default {
                 interaction: { mode: 'index', intersect: false },
                 plugins: {
                   legend: { position: 'top' },
-                  datalabels: { display: 'auto', anchor: 'end', align: 'end', clamp: true, color: '#374151', font: { size: 10 }, formatter: (v) => Number(v) ? shortVnd(v) : '' },
+                  datalabels: { display: window.matchMedia('(max-width: 640px)').matches ? false : 'auto', anchor: 'end', align: 'end', clamp: true, color: '#374151', font: { size: 10 }, formatter: (v) => Number(v) ? shortVnd(v) : '' },
                   tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${money(ctx.raw)}` } },
                 },
                 scales: {

@@ -34,7 +34,8 @@ router.get('/summary', wrap(async (req, res) => {
     const debt = await queryOne(
       `SELECT COUNT(*) AS n, COALESCE(SUM(GREATEST(i.total_amount - COALESCE(p.paid,0),0)),0) AS v
          FROM invoices i LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p ON p.invoice_id = i.id
-        WHERE i.status <> 'CANCELLED' AND i.total_amount > COALESCE(p.paid,0) AND i.total_amount > 0`);
+        WHERE i.status <> 'CANCELLED' AND i.total_amount > COALESCE(p.paid,0) AND i.total_amount > 0
+          AND NOT EXISTS (SELECT 1 FROM terminations x WHERE x.settlement_invoice_id = i.id AND x.status = 'PENDING_APPROVAL')`);
     response.revenue_this_month = Number(revenue.v);
     response.debt = { count: Number(debt.n), amount: Number(debt.v) };
   }
@@ -44,9 +45,17 @@ router.get('/summary', wrap(async (req, res) => {
 // Invoice issuance follows issue_date; cash movements follow payment date.
 router.get('/revenue', ownerOnly, wrap(async (req, res) => {
   const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : today().slice(0, 4);
+  // Phát sinh của hóa đơn tất toán là các khoản phí (chưa trừ cọc), chỉ tính khi đã được duyệt
   const billed = await query(
-    `SELECT MONTH(issue_date) AS m, SUM(total_amount) AS v FROM invoices
-      WHERE status <> 'CANCELLED' AND YEAR(issue_date) = ? GROUP BY MONTH(issue_date)`, [year]);
+    `SELECT MONTH(i.issue_date) AS m,
+            SUM(i.total_amount + CASE WHEN i.type = 'SETTLEMENT' THEN c.deposit_amount ELSE 0 END) AS v
+       FROM invoices i JOIN contracts c ON c.id = i.contract_id
+      WHERE i.status <> 'CANCELLED' AND YEAR(i.issue_date) = ? AND NOT EXISTS (SELECT 1 FROM terminations x WHERE x.settlement_invoice_id = i.id AND x.status = 'PENDING_APPROVAL')
+      GROUP BY MONTH(i.issue_date)`, [year]);
+  // Tiền cọc thực nhận theo ngày thu (phiếu đã hủy coi như đã trả lại, không tính)
+  const deposits = await query(
+    `SELECT MONTH(deposit_paid_at) AS m, SUM(deposit_amount) AS v FROM registrations
+      WHERE status <> 'CANCELLED' AND YEAR(deposit_paid_at) = ? GROUP BY MONTH(deposit_paid_at)`, [year]);
   const cash = await query(
     `SELECT MONTH(p.paid_at) AS m,
             SUM(CASE WHEN p.amount > 0 THEN p.amount ELSE 0 END) AS collected,
@@ -62,15 +71,16 @@ router.get('/revenue', ownerOnly, wrap(async (req, res) => {
     const monthBilled = pick(billed, m);
     const collected = pick(cash, m, 'collected');
     const refund = pick(cash, m, 'refund');
+    const deposit = pick(deposits, m);
     const maintenance_cost = pick(maintenance, m);
     const maintenance_cost_entries = pick(maintenance, m, 'entries');
-    return { month: m, billed: monthBilled, collected, refund, maintenance_cost, maintenance_cost_entries, net: collected - refund - maintenance_cost };
+    return { month: m, billed: monthBilled, collected, deposit, refund, maintenance_cost, maintenance_cost_entries, net: collected + deposit - refund - maintenance_cost };
   });
   const totals = months.reduce((sum, m) => ({
     billed: sum.billed + m.billed, collected: sum.collected + m.collected,
-    refund: sum.refund + m.refund, maintenance_cost: sum.maintenance_cost + m.maintenance_cost,
+    deposit: sum.deposit + m.deposit, refund: sum.refund + m.refund, maintenance_cost: sum.maintenance_cost + m.maintenance_cost,
     net: sum.net + m.net,
-  }), { billed: 0, collected: 0, refund: 0, maintenance_cost: 0, net: 0 });
+  }), { billed: 0, collected: 0, deposit: 0, refund: 0, maintenance_cost: 0, net: 0 });
   res.json({ year: Number(year), months, totals });
 }));
 
@@ -87,7 +97,8 @@ router.get('/debts', ownerOnly, wrap(async (req, res) => {
        FROM invoices i JOIN contracts c ON c.id = i.contract_id
        JOIN rooms r ON r.id = c.room_id JOIN tenants t ON t.id = c.tenant_id
        LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p ON p.invoice_id = i.id
-      WHERE i.status <> 'CANCELLED' AND i.total_amount > 0
+      WHERE i.status <> 'CANCELLED' AND i.total_amount > COALESCE(p.paid,0) AND i.total_amount > 0
+        AND NOT EXISTS (SELECT 1 FROM terminations x WHERE x.settlement_invoice_id = i.id AND x.status = 'PENDING_APPROVAL')
       ORDER BY CASE WHEN i.total_amount <= COALESCE(p.paid,0) THEN 3 WHEN i.due_date < CURDATE() THEN 1 WHEN i.due_date = CURDATE() THEN 2 ELSE 0 END, i.due_date`,
   ));
 }));

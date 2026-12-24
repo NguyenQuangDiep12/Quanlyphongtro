@@ -4,8 +4,15 @@ import { esc, money, date, badge, table, card, modal, field, selectField, option
 import { openInvoice, totalText } from './invoices.js';
 
 async function openCreate(reload) {
-  const contracts = await api.get('/contracts?status=ACTIVE');
+  const contracts = (await api.get('/contracts?status=ACTIVE')).filter((c) => !c.has_termination);
   if (!contracts.length) return toast('Không có hợp đồng nào đang hiệu lực', 'error');
+  const readForm = () => {
+    const readings = {};
+    m.querySelectorAll('[data-sid]').forEach((row) => {
+      readings[row.dataset.sid] = { new_index: row.querySelector('[data-new]').value };
+    });
+    return readings;
+  };
   const m = modal({
     title: 'Tiếp nhận yêu cầu trả phòng', wide: true, submitText: 'Lập hóa đơn tất toán',
     body: `<div class="form-grid">
@@ -14,10 +21,7 @@ async function openCreate(reload) {
       </div>
       <div data-prepare class="muted">Chọn hợp đồng để kiểm tra phòng.</div>`,
     onSubmit: async (d) => {
-      const readings = {};
-      m.querySelectorAll('[data-sid]').forEach((row) => {
-        readings[row.dataset.sid] = { new_index: row.querySelector('[data-new]').value };
-      });
+      const readings = readForm();
       const equipment_checks = [...m.querySelectorAll('[data-check-row]')].map((row) => ({
         room_equipment_id: row.dataset.checkRow,
         condition_at_check: row.querySelector('[data-check-condition]').value,
@@ -28,12 +32,37 @@ async function openCreate(reload) {
       await reload();
     },
   });
+  let request = 0;
+  let timer;
+  const preview = async () => {
+    const out = m.querySelector('[data-preview]');
+    if (!out) return;
+    const current = ++request;
+    const value = (name) => m.querySelector(`[name=${name}]`).value;
+    let html;
+    try {
+      const p = await api.post('/terminations/preview', {
+        contract_id: value('contract_id'), move_out_date: value('move_out_date'), readings: readForm(),
+        damage_fee: value('damage_fee'), equipment_note: value('equipment_note'),
+      });
+      html = `<table><thead><tr><th>Khoản</th><th class="right">Thành tiền</th></tr></thead><tbody>
+          ${p.lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="right">${money(l.amount)}</td></tr>`).join('')}
+        </tbody></table>
+        <div class="total-box"><span>${p.total < 0 ? 'Hoàn lại cho khách' : 'Khách cần trả thêm'}</span><span>${money(Math.abs(p.total))}</span></div>`;
+    } catch (err) { html = `<div class="alert red">${esc(err.message)}</div>`; }
+    if (current === request) out.innerHTML = html;
+  };
+  m.addEventListener('input', (e) => {
+    if (e.target.name === 'contract_id') return;
+    clearTimeout(timer);
+    timer = setTimeout(preview, 300);
+  });
   m.querySelector('[name=contract_id]').addEventListener('change', async (e) => {
     const box = m.querySelector('[data-prepare]');
     if (!e.target.value) return;
     try {
       const p = await api.get(`/terminations/prepare?contract_id=${e.target.value}`);
-      box.className = '';
+      box.className = 'stack';
       box.innerHTML = `
         ${p.unpaid_invoices.length ? `<div class="alert red">Khách còn ${p.unpaid_invoices.length} hóa đơn chưa thanh toán (${p.unpaid_invoices.map((i) => esc(i.code)).join(', ')}). Cần thu đủ trước khi trả phòng.</div>` : ''}
         <dl class="info-list"><dt>Tiền cọc sẽ khấu trừ</dt><dd>${money(p.contract.deposit_amount)}</dd></dl>
@@ -44,14 +73,17 @@ async function openCreate(reload) {
             <td><input data-check-notes maxlength="500" placeholder="Mô tả hư hỏng / ghi chú"></td></tr>`).join('')}
         </tbody></table>
         <div class="form-grid">
-          ${field('damage_fee', 'Khoản bồi thường đề xuất (chờ OWNER đối soát)', { type: 'number', value: 0, attrs: 'min="0" step="1000"' })}
+          ${field('damage_fee', 'Khoản bồi thường đề xuất (chờ Chủ trọ duyệt)', { type: 'number', value: 0, attrs: 'min="0" step="1000"' })}
           ${field('equipment_note', 'Ghi chú tình trạng CSVC', {})}
         </div>
         <h4>2. Chốt chỉ số điện, nước</h4>
         <table><thead><tr><th>Dịch vụ</th><th>Chỉ số cũ</th><th>Chỉ số chốt *</th></tr></thead><tbody>
           ${p.metered.map((s) => `<tr data-sid="${s.id}"><td>${esc(s.name)} (${esc(s.unit)})</td><td>${s.old_index}</td>
             <td><input data-new type="number" step="0.1" min="${s.old_index}" required value="${s.old_index}" style="width:120px"></td></tr>`).join('')}
-        </tbody></table>`;
+        </tbody></table>
+        <h4>3. Tạm tính tất toán</h4>
+        <div data-preview class="stack"></div>`;
+      preview();
     } catch (err) { toast(err.message, 'error'); }
   });
 }

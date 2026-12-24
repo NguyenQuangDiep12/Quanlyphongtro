@@ -219,3 +219,14 @@ export function printDoc(title, bodyHtml) {
 export function card(title, body, tools = '') {
   return `<section class="card"><div class="card-header"><h3>${esc(title)}</h3>${tools}</div>${body}</section>`;
 }
+
+/** Gắn tên cột vào từng ô để bảng hiển thị dạng thẻ trên màn hình hẹp (xem style.css). */
+function labelCells(root) {
+  root.querySelectorAll('table').forEach((t) => {
+    const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach((tr) => [...tr.cells].forEach((td, i) => {
+      if (heads[i] && td.dataset.label !== heads[i]) td.dataset.label = heads[i];
+    }));
+  });
+}
+new MutationObserver(() => labelCells(document.body)).observe(document.body, { childList: true, subtree: true });

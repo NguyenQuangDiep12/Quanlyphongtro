@@ -129,11 +129,13 @@ label .hint { font-weight: 400; color: var(--muted); font-size: 12px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { padding: 7px 10px; text-align: left; border: 1px solid #d9d9d9; vertical-align: middle; }
-th { background: var(--head-bg); font-weight: 700; white-space: nowrap; }
+th { background: var(--head-bg); font-weight: 700; }
 tbody tr:nth-child(even) { background: #fafafa; }
 tbody tr:hover { background: var(--blue-light); }
-td.actions { white-space: nowrap; text-align: right; }
-td.actions .btn { margin-left: 4px; }
+td.actions { text-align: right; }
+td.actions .btn { margin: 2px 0 2px 4px; white-space: nowrap; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.stack > h4 { margin-top: 6px; }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
 tfoot td { font-weight: 700; background: var(--head-bg); }
 
@@ -191,7 +193,7 @@ tfoot td { font-weight: 700; background: var(--head-bg); }
 .alert.green { border-color: #b7cbe6; background: var(--blue-light); color: var(--text); }
 
 /* ===== Thông báo ===== */
-.toast-root { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 6px; z-index: 100; }
+.toast-root { position: fixed; right: 16px; top: 16px; display: grid; gap: 6px; z-index: 100; }
 .toast { background: #333; color: #fff; padding: 10px 14px; max-width: 360px; }
 .toast.error { background: var(--red); }
 .toast.success { background: var(--green); }
@@ -207,6 +209,24 @@ tfoot td { font-weight: 700; background: var(--head-bg); }
   .page { padding: 12px; }
   .app-footer { padding-left: 12px; }
   .info-list { grid-template-columns: 1fr; }
+}
+
+/* Điện thoại: mỗi dòng của bảng thành một thẻ, không phải vuốt ngang */
+@media screen and (max-width: 640px) {
+  .app-desc, .user-box > span { display: none; }
+  .table-wrap { overflow-x: visible; }
+  .page table, .modal table, .page tbody, .modal tbody, .page tfoot, .modal tfoot { display: block; }
+  .page thead, .modal thead { display: none; }
+  .page tbody tr, .modal tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border); margin-bottom: 8px; }
+  .page tbody td, .modal tbody td { border: 0; text-align: left; overflow-wrap: anywhere; min-width: 0; }
+  td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  tbody td:empty { display: none; }
+  .page td.actions, .modal td.actions { grid-column: 1 / -1; }
+  td.actions .btn { margin: 2px 6px 2px 0; padding: 6px 12px; }
+  .page tfoot tr, .modal tfoot tr { display: flex; justify-content: space-between; flex-wrap: wrap; }
+  .page tfoot td, .modal tfoot td { border: 0; }
+  .modal input[style] { width: 100% !important; }
+  .chart-inner { min-width: 0; height: 280px; }
 }
 
 @media print {
