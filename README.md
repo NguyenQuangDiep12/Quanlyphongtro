@@ -128,3 +128,28 @@ Mọi API (trừ đăng nhập và health) đều cần header `Authorization: B
 
 #### Bước 4: Chủ trọ duyệt và ký hợp đồng
 ![Chủ trọ duyệt và ký hợp đồng](backend/docs/Workflow/L1/Duyetphieuthuephong.png)
+
+
+## Luồng 2: Lập hóa đơn hàng tháng & Xác nhận thanh toán
+
+### 1. Sơ đồ quy trình nghiệp vụ (Flowchart)
+
+#### 1.1. Quy trình nhân viên lập phiếu hóa đơn hàng tháng
+![Sơ đồ quy trình nhân viên lập hóa đơn hàng tháng](/backend/docs/Workflow/L2/Quytrinhlapphieunv.png)
+
+#### 1.2. Quy trình Admin xác nhận thanh toán hóa đơn
+![Sơ đồ quy trình Admin xác nhận thanh toán hóa đơn](/backend/docs/Workflow/L2/Quytrinhduyetphieuad.png)
+
+### 3. Chi tiết từng bước thực hiện
+
+#### Bước 1: Chọn phiếu hợp đồng cần lập hóa đơn & nhập chỉ số điện nước
+![Lập hóa đơn hằng tháng](backend/docs/Workflow/L2/Chonphieuhopdong.png)
+
+#### Bước 2: Đối soát thông tin với sổ thu chi hàng tháng
+![Đối soát sổ thu chi hàng tháng](backend/docs/Workflow/L2/Doisoatvaghinhanthanhtoan.png)
+
+#### Bước 3: Hoàn thành tạo hóa đơn trên hệ thống
+![Danh sách hóa đơn sau khi tạo](backend/docs/Workflow/L2/Hoantatphieuthanhtoan.png)
+
+#### Bước 4: Admin xác nhận thanh toán hóa đơn
+![Xác nhận thanh toán hóa đơn](backend/docs/Workflow/L2/Duyetphieuxacnhanthanhtoan.png)
