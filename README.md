@@ -108,23 +108,23 @@ Mọi API (trừ đăng nhập và health) đều cần header `Authorization: B
 ### 1. Sơ đồ quy trình nghiệp vụ (Flowchart)
 
 #### 1.1. Quy trình nhân viên tiếp nhận khách thuê
-![Sơ đồ nhân viên tiếp nhận khách thuê](docs/Workflow/L1/NV_Tiepnhankhach.png)
+![Sơ đồ nhân viên tiếp nhận khách thuê](backend/docs/Workflow/L1/NV_Tiepnhankhach.png)
 
 #### 1.2. Quy trình chủ trọ xác nhận duyệt phiếu hợp đồng thuê trọ
-![Sơ đồ chủ trọ xác nhận duyệt phiếu hợp đồng thuê trọ](docs/Workflow/L1/CTXacnhanduyet.png)
+![Sơ đồ chủ trọ xác nhận duyệt phiếu hợp đồng thuê trọ](backend/docs/Workflow/L1/CTXacnhanduyet.png)
 
 ---
 
 ### 2. Chi tiết từng bước thực hiện
 
 #### Bước 1: Nhân viên tạo thông tin khách thuê mới
-![Nhân viên tạo thông tin khách thuê mới](docs/Workflow/L1/ThemThongtinkhachthue.png)
+![Nhân viên tạo thông tin khách thuê mới](backend/docs/Workflow/L1/ThemThongtinkhachthue.png)
 
 #### Bước 2: Nhân viên tạo phiếu đăng ký thuê phòng & hợp đồng
-![Nhân viên tạo phiếu đăng ký thuê phòng](docs/Workflow/L1/Lapphieuthuephongtro.png)
+![Nhân viên tạo phiếu đăng ký thuê phòng](backend/docs/Workflow/L1/Lapphieuthuephongtro.png)
 
 #### Bước 3: Phiếu được tạo chờ chủ trọ duyệt
-![Phiếu được tạo chờ chủ trọ duyệt](docs/Workflow/L1/Choduyetphieu.png)
+![Phiếu được tạo chờ chủ trọ duyệt](backend/docs/Workflow/L1/Choduyetphieu.png)
 
 #### Bước 4: Chủ trọ duyệt và ký hợp đồng
-![Chủ trọ duyệt và ký hợp đồng](docs/Workflow/L1/Duyetphieuthuephong.png)
+![Chủ trọ duyệt và ký hợp đồng](backend/docs/Workflow/L1/Duyetphieuthuephong.png)
