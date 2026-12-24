@@ -153,3 +153,37 @@ Mọi API (trừ đăng nhập và health) đều cần header `Authorization: B
 
 #### Bước 4: Admin xác nhận thanh toán hóa đơn
 ![Xác nhận thanh toán hóa đơn](backend/docs/Workflow/L2/Duyetphieuxacnhanthanhtoan.png)
+
+
+## Luồng 3: Trả phòng, tất toán & kết thúc hợp đồng
+
+### Bước 1: Nhân viên tiếp nhận trả phòng, kiểm tra phòng & lập hóa đơn tất toán
+* **Sơ đồ quy trình:**
+![Sơ đồ nhân viên ghi nhận kiểm tra phòng và lập hóa đơn tất toán](backend/docs/Workflow/L3/Nhanvienghinhanphongvalaphd.png)
+
+* **Tổng quan luồng thao tác:**
+* **Chi tiết giao diện thực hiện:**
+  1. Nhân viên chọn phiếu hợp đồng cần trả, đối soát thiết bị với lúc bàn giao.
+  2. Nhập chi phí trả phòng (tiền điện, nước chốt tại thời điểm trả phòng).
+  3. Lập hóa đơn tất toán trả phòng (trạng thái chuyển sang **Chờ duyệt**).
+
+---
+
+### Bước 2: Admin (Chủ trọ) duyệt / hủy xác nhận phiếu trả phòng
+* **Sơ đồ quy trình:**
+![Sơ đồ chủ trọ duyệt hoặc hủy xác nhận phiếu trả phòng](backend/docs/Workflow/L3/Chutroduyetphieu.png)
+
+### Bước 3: Nhân viên thu / hoàn tiền cọc & lập biên bản kết thúc hợp đồng
+* **Sơ đồ quy trình:**
+![Sơ đồ nhân viên thu hoàn tiền và kết thúc hợp đồng](backend/docs/Workflow/L3/Nhanvienhoanthuketthuchd.png)
+
+
+* **Giao diện chi tiết:**
+  * Danh sách yêu cầu trả phòng đã duyệt:
+  ![Giao diện nhân viên danh sách yêu cầu trả phòng](backend/docs/Workflow/L3/)
+
+  * Hóa đơn tất toán & ghi nhận hoàn tiền cọc cho khách:
+  ![Giao diện hóa đơn tất toán và ghi nhận hoàn tiền cho khách](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234300.png)
+
+  * Xác nhận lập biên bản kết thúc hợp đồng (phòng trở về trạng thái **Trống**):
+  ![Giao diện xác nhận lập biên bản kết thúc hợp đồng](backend/docs/Workflow/L3/image_3ac453.png)
