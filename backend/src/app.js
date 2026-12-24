@@ -9,6 +9,7 @@ const YAML = require('yaml');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
 
 // Cho phép frontend chạy ở domain khác gọi API (khi tách frontend ra host riêng)
 app.use('/api', (req, res, next) => {
