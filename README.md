@@ -157,33 +157,52 @@ Mọi API (trừ đăng nhập và health) đều cần header `Authorization: B
 
 ## Luồng 3: Trả phòng, tất toán & kết thúc hợp đồng
 
-### Bước 1: Nhân viên tiếp nhận trả phòng, kiểm tra phòng & lập hóa đơn tất toán
-* **Sơ đồ quy trình:**
-![Sơ đồ nhân viên ghi nhận kiểm tra phòng và lập hóa đơn tất toán](backend/docs/Workflow/L3/Nhanvienghinhanphongvalaphd.png)
+### Bước 1: Nhân viên tiếp nhận trả phòng & lập hóa đơn tất toán
 
-* **Tổng quan luồng thao tác:**
-* **Chi tiết giao diện thực hiện:**
-  1. Nhân viên chọn phiếu hợp đồng cần trả, đối soát thiết bị với lúc bàn giao.
-  2. Nhập chi phí trả phòng (tiền điện, nước chốt tại thời điểm trả phòng).
-  3. Lập hóa đơn tất toán trả phòng (trạng thái chuyển sang **Chờ duyệt**).
+**Sơ đồ quy trình**
+
+![Sơ đồ nhân viên kiểm tra phòng và lập hóa đơn tất toán](backend/docs/Workflow/L3/Nhanvienghinhanphongvalaphd.png)
+
+**1.1. Chọn hợp đồng, ngày trả phòng và kiểm tra thiết bị**
+
+![Form kiểm tra thiết bị khi trả phòng](backend/docs/Workflow/L3/Kiemtrasonuoc.png)
+
+**1.2. Chốt chỉ số điện, nước và xem tạm tính tất toán**
+
+![Chốt chỉ số điện nước và tạm tính tất toán](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234125.png)
+
+**1.3. Lập hóa đơn tất toán, yêu cầu chuyển sang trạng thái Chờ duyệt**
+
+![Yêu cầu trả phòng đang chờ duyệt](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234135.png)
 
 ---
 
-### Bước 2: Admin (Chủ trọ) duyệt / hủy xác nhận phiếu trả phòng
-* **Sơ đồ quy trình:**
-![Sơ đồ chủ trọ duyệt hoặc hủy xác nhận phiếu trả phòng](backend/docs/Workflow/L3/Chutroduyetphieu.png)
+### Bước 2: Chủ trọ duyệt hoặc từ chối yêu cầu trả phòng
+
+**Sơ đồ quy trình**
+
+![Sơ đồ chủ trọ duyệt hoặc từ chối yêu cầu trả phòng](backend/docs/Workflow/L3/Chutroduyetphieu.png)
+
+**Giao diện Chủ trọ với hai nút Duyệt và Từ chối**
+
+![Chủ trọ duyệt hoặc từ chối yêu cầu trả phòng](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234214.png)
+
+---
 
 ### Bước 3: Nhân viên thu / hoàn tiền cọc & lập biên bản kết thúc hợp đồng
-* **Sơ đồ quy trình:**
-![Sơ đồ nhân viên thu hoàn tiền và kết thúc hợp đồng](backend/docs/Workflow/L3/Nhanvienhoanthuketthuchd.png)
 
+**Sơ đồ quy trình**
 
-* **Giao diện chi tiết:**
-  * Danh sách yêu cầu trả phòng đã duyệt:
-  ![Giao diện nhân viên danh sách yêu cầu trả phòng](backend/docs/Workflow/L3/)
+![Sơ đồ nhân viên thu hoặc hoàn tiền và kết thúc hợp đồng](backend/docs/Workflow/L3/Nhanvienhoanthuketthuchd.png)
 
-  * Hóa đơn tất toán & ghi nhận hoàn tiền cọc cho khách:
-  ![Giao diện hóa đơn tất toán và ghi nhận hoàn tiền cho khách](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234300.png)
+**3.1. Danh sách yêu cầu trả phòng đã duyệt**
 
-  * Xác nhận lập biên bản kết thúc hợp đồng (phòng trở về trạng thái **Trống**):
-  ![Giao diện xác nhận lập biên bản kết thúc hợp đồng](backend/docs/Workflow/L3/image_3ac453.png)
+![Danh sách yêu cầu trả phòng đã duyệt](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234249.png)
+
+**3.2. Xem hóa đơn tất toán và ghi nhận hoàn tiền cọc**
+
+![Hóa đơn tất toán và ghi nhận hoàn tiền cọc](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234300.png)
+
+**3.3. Xác nhận lập biên bản, phòng trở về trạng thái Trống**
+
+![Xác nhận lập biên bản kết thúc hợp đồng](backend/docs/Workflow/L3/Screenshot%202026-12-24%20234310.png)
