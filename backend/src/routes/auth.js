@@ -11,7 +11,7 @@ router.post('/login', wrap(async (req, res) => {
   if (!user || !verifyPassword(req.body.password, user.password_hash)) {
     throw new AppError(401, 'Sai tên đăng nhập hoặc mật khẩu');
   }
-  if (user.status !== 'ACTIVE') throw new AppError(403, 'Tài khoản đã bị khóa');
+  if (user.status !== 'ACTIVE') throw new AppError(403, 'Sai tên đăng nhập hoặc mật khẩu');
   res.json({
     token: createToken(user),
     user: { id: user.id, username: user.username, full_name: user.full_name, role: user.role },
