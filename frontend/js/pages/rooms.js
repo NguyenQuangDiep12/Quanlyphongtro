@@ -1,6 +1,6 @@
 // Quản lý phòng trọ và thiết bị trong phòng
 import { api, session } from '../api.js';
-import { esc, money, num, date, badge, table, card, modal, field, options, onAction, toast, confirmBox } from '../ui.js';
+import { esc, money, num, date, badge, table, card, modal, field, options, onAction, toast, confirmBox, SHOW_DISPOSAL } from '../ui.js';
 
 let state = { status: '', q: '' };
 
@@ -50,12 +50,12 @@ async function openDetail(id, reload) {
               : '<span class="badge orange">Không thể sửa</span>'}
           ${e.condition === 'GOOD' || e.condition === 'UNREPAIRABLE' ? `<button class="btn btn-sm btn-danger" data-action="remove" data-id="${e.id}">Tháo</button>` : ''}`,
       })}</div>
-      ${r.equipment_history?.length ? `<h4>Lịch sử tháo dỡ / thanh lý</h4>${table([
+      ${r.equipment_history?.length ? `<h4>Lịch sử tháo dỡ${SHOW_DISPOSAL ? ' / thanh lý' : ''}</h4>${table([
         { label: 'Thiết bị', key: 'equipment_name' }, { label: 'Số lượng', key: 'quantity' },
         { label: 'Trạng thái', render: (e) => badge(e.condition) }, { label: 'Ngày tháo', render: (e) => date(e.removed_at) },
-        { label: 'Người tháo', key: 'removed_by_name' }, { label: 'Hình thức', key: 'disposal_type' },
-        { label: 'Lý do không sửa được', key: 'unrepairable_reason' }, { label: 'Lý do thanh lý', key: 'disposal_reason' },
-        { label: 'Trạng thái phiếu', key: 'disposal_status' },
+        { label: 'Người tháo', key: 'removed_by_name' }, ...(SHOW_DISPOSAL ? [{ label: 'Hình thức', key: 'disposal_type' }] : []),
+        { label: 'Lý do không sửa được', key: 'unrepairable_reason' },
+        ...(SHOW_DISPOSAL ? [{ label: 'Lý do thanh lý', key: 'disposal_reason' }, { label: 'Trạng thái phiếu', key: 'disposal_status' }] : []),
       ], r.equipment_history, { empty: 'Chưa có lịch sử' })}` : ''}
       ${r.maintenance_history?.length ? `<h4>Lịch sử báo hỏng / sửa chữa</h4>${table([
         { label: 'Mã phiếu', render: (m) => `#${m.id}` }, { label: 'Thiết bị', render: (m) => esc(m.equipment_name) || '—' },

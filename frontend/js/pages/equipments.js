@@ -1,6 +1,6 @@
 // Kho thiết bị
 import { api, session } from '../api.js';
-import { table, card, modal, field, selectField, options, onAction, toast, esc, money, date } from '../ui.js';
+import { table, card, modal, field, selectField, options, onAction, toast, esc, money, date, SHOW_DISPOSAL } from '../ui.js';
 
 export default {
   async render(el) {
@@ -13,13 +13,13 @@ export default {
         { label: 'Đang lắp ở phòng', key: 'in_rooms', cls: 'right' },
         { label: 'Không sửa được', key: 'unrepairable', cls: 'right' },
         { label: 'Đã tháo', key: 'removed', cls: 'right' },
-        { label: 'Đã thanh lý', key: 'disposed', cls: 'right' },
+        ...(SHOW_DISPOSAL ? [{ label: 'Đã thanh lý', key: 'disposed', cls: 'right' }] : []),
         { label: 'Đang hỏng', render: (r) => (r.broken ? `<span class="badge red">${r.broken}</span>` : '0'), cls: 'right' },
         { label: 'Đang sửa', key: 'repairing', cls: 'right' },
       ], rows, {
         actions: (r) => `
           <button class="btn btn-sm btn-success" data-action="stock" data-id="${r.id}">Nhập / xuất kho</button>
-          <button class="btn btn-sm" data-action="disposals" data-id="${r.id}">Thanh lý</button>
+          ${SHOW_DISPOSAL ? `<button class="btn btn-sm" data-action="disposals" data-id="${r.id}">Thanh lý</button>` : ''}
           <button class="btn btn-sm" data-action="edit" data-id="${r.id}">Sửa</button>`,
       });
       el.rows = rows;

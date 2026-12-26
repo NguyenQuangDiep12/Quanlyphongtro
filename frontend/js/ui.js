@@ -30,6 +30,9 @@ export function addMonths(dateStr, months) {
 }
 
 // ---- Nhãn trạng thái ----
+// Chức năng thanh lý thiết bị không còn dùng: đang ẩn trên giao diện, đổi thành true để bật lại.
+export const SHOW_DISPOSAL = false;
+
 const STATUS = {
   AVAILABLE: ['Trống', 'green'], OCCUPIED: ['Đã thuê', 'blue'], MAINTENANCE: ['Bảo trì', 'orange'],
   REPORTED: ['Mới báo', 'red'], IN_PROGRESS: ['Đang sửa', 'blue'], REPAIRING: ['Đang sửa', 'blue'],
