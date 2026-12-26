@@ -5,7 +5,6 @@ import { esc, money, date, badge, table, card, modal, field, selectField, option
 export default {
   async render(el) {
     let status = '';
-    const { approval_limit: limit } = await api.get('/maintenance/config');
     const load = async () => {
       const rows = await api.get(`/maintenance${status ? '?status=' + status : ''}`);
       el.querySelector('[data-list]').innerHTML = table([
@@ -42,7 +41,6 @@ export default {
         <span class="spacer"></span>
         <button class="btn btn-primary" data-action="create">+ Lập phiếu sửa chữa</button>
       </div>
-      <div class="alert">Chi phí trên ${money(limit)} cần Chủ trọ duyệt trước khi sửa. Khi hoàn thành, hệ thống tự trừ vật tư trong kho và cập nhật tình trạng thiết bị.</div>
       ${card('Phiếu sửa chữa thiết bị', '<div data-list></div>')}`;
     el.querySelector('[data-status]').addEventListener('change', (e) => { status = e.target.value; load(); });
 
