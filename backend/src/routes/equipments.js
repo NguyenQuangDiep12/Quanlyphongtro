@@ -13,7 +13,7 @@ router.get('/', wrap(async (req, res) => {
             COALESCE(SUM(CASE WHEN re.condition = 'REMOVED' THEN re.quantity ELSE 0 END), 0) AS removed,
             COALESCE(SUM(CASE WHEN re.condition = 'DISPOSED' THEN re.quantity ELSE 0 END), 0) AS disposed,
             (SELECT COALESCE(SUM(rp.quantity), 0) FROM room_equipments rp
-              JOIN maintenance_records m ON m.room_equipment_id = rp.id AND m.status = 'IN_PROGRESS'
+              JOIN maintenance_records m ON m.room_equipment_id = rp.id AND m.status = 'APPROVED'
              WHERE rp.equipment_id = e.id) AS repairing
        FROM equipments e LEFT JOIN room_equipments re ON re.equipment_id = e.id
       GROUP BY e.id ORDER BY e.name`,
@@ -52,7 +52,7 @@ router.post('/disposals', ownerOnly, wrap(async (req, res) => {
   const id = await transaction(async (conn) => {
     const [[item]] = await conn.query("SELECT * FROM room_equipments WHERE id = ? AND `condition` = 'REMOVED' FOR UPDATE", [req.body.room_equipment_id]);
     if (!item || !item.unrepairable_reason || item.quantity !== 1) throw conflict('Chỉ thiết bị đơn lẻ đã xác nhận không thể sửa mới được lập phiếu thanh lý');
-    const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+    const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [item.id]);
     if (openTicket) throw conflict('Thiết bị còn phiếu sửa chữa đang xử lý');
     const [created] = await conn.query(
       `INSERT INTO equipment_disposals (room_equipment_id, reason, disposal_type, disposal_date, disposal_value, status, created_by, note)
@@ -70,7 +70,7 @@ router.post('/disposals/:id/approve', ownerOnly, wrap(async (req, res) => {
     if (disposal.status !== 'PENDING_APPROVAL') throw conflict('Phiếu thanh lý đã được xử lý');
     const [[item]] = await conn.query("SELECT * FROM room_equipments WHERE id = ? AND `condition` = 'REMOVED' FOR UPDATE", [disposal.room_equipment_id]);
     if (!item || !item.unrepairable_reason || item.quantity !== 1) throw conflict('Thiết bị không còn ở trạng thái đủ điều kiện thanh lý');
-    const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+    const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [item.id]);
     if (openTicket) throw conflict('Thiết bị còn phiếu sửa chữa đang xử lý');
     await conn.query("UPDATE equipment_disposals SET status = 'APPROVED', approved_by = ? WHERE id = ?", [req.user.id, disposal.id]);
     await conn.query("UPDATE room_equipments SET `condition` = 'DISPOSED' WHERE id = ?", [item.id]);

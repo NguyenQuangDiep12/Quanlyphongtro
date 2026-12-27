@@ -5,7 +5,7 @@ const { wrap, requireFields, toNumber, oneOf, badRequest, notFound, conflict } =
 const { ownerOnly } = require('../middleware/auth');
 const config = require('../config');
 
-const unresolved = "('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS')";
+const unresolved = "('PENDING_APPROVAL','APPROVED')";
 
 router.get('/', wrap(async (req, res) => {
   const params = [];
@@ -24,20 +24,6 @@ router.get('/', wrap(async (req, res) => {
 }));
 
 router.get('/config', (req, res) => res.json({ approval_limit: config.maintenanceApprovalLimit }));
-
-router.post('/:id/estimate', ownerOnly, wrap(async (req, res) => {
-  const cost = toNumber(req.body.cost, 'Chi phí');
-  const used = toNumber(req.body.used_from_stock ?? 0, 'Số lượng lấy từ kho', { integer: true });
-  await transaction(async (conn) => {
-    const [[ticket]] = await conn.query('SELECT * FROM maintenance_records WHERE id = ? FOR UPDATE', [req.params.id]);
-    if (!ticket) throw notFound();
-    if (ticket.status !== 'REPORTED') throw conflict('Chỉ báo hỏng mới nhận dự toán');
-    if (used && !ticket.equipment_id) throw badRequest('Phiếu không gắn thiết bị để xuất kho');
-    const nextStatus = cost > config.maintenanceApprovalLimit ? 'PENDING_APPROVAL' : 'APPROVED';
-    await conn.query('UPDATE maintenance_records SET cost = ?, used_from_stock = ?, status = ? WHERE id = ?', [cost, used, nextStatus, ticket.id]);
-  });
-  res.json({ message: 'Đã ghi dự toán sửa chữa' });
-}));
 
 // Room detail damage report: equipment_record_id refers to room_equipments.id.
 router.post('/', wrap(async (req, res) => {
@@ -67,20 +53,17 @@ router.post('/', wrap(async (req, res) => {
       } else await conn.query("UPDATE room_equipments SET `condition` = 'BROKEN' WHERE id = ?", [equipment.id]);
       const [insert] = await conn.query(
         `INSERT INTO maintenance_records (room_id, equipment_id, source, description, cost, used_from_stock, status, created_by, room_equipment_id, reporter_id, severity, reported_at)
-         VALUES (?, ?, 'TENANT_REPORT', ?, 0, 0, 'REPORTED', ?, ?, ?, ?, NOW())`,
+         VALUES (?, ?, 'TENANT_REPORT', ?, 0, 0, 'PENDING_APPROVAL', ?, ?, ?, ?, NOW())`,
         [equipment.room_id, equipment.equipment_id, description, req.user.id, itemId, req.user.id, b.severity]);
       return insert.insertId;
     });
     return res.status(201).json(await queryOne('SELECT * FROM maintenance_records WHERE id = ?', [id]));
   }
 
-  // Keep the established manual maintenance entry flow and approval threshold.
+  // Phiếu lập thủ công: chỉ ghi nhận sự cố, chi phí và vật tư do Chủ trọ nhập khi duyệt.
   requireFields(b, ['room_id', 'source', 'description']);
   oneOf(b.source, ['PERIODIC', 'TENANT_REPORT'], 'Nguồn');
-  const cost = toNumber(b.cost ?? 0, 'Chi phí');
-  const used = toNumber(b.used_from_stock ?? 0, 'Số lượng lấy từ kho', { integer: true });
-  if (used > 0 && !b.equipment_id) throw badRequest('Phải chọn thiết bị khi lấy vật tư từ kho');
-  const status = cost > config.maintenanceApprovalLimit ? 'PENDING_APPROVAL' : 'APPROVED';
+  if (Number(b.cost || 0) !== 0 || Number(b.used_from_stock || 0) !== 0) throw badRequest('Chi phí và vật tư do Chủ trọ nhập khi duyệt phiếu');
   const id = await transaction(async (conn) => {
     let roomEquipmentId = null;
     if (b.equipment_id) {
@@ -99,31 +82,64 @@ router.post('/', wrap(async (req, res) => {
     }
     const [r] = await conn.query(
       `INSERT INTO maintenance_records (room_id, equipment_id, source, description, cost, used_from_stock, status, created_by, room_equipment_id, reporter_id, reported_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      [b.room_id, b.equipment_id || null, b.source, String(b.description).trim(), cost, used, status, req.user.id, roomEquipmentId, req.user.id]);
+       VALUES (?, ?, ?, ?, 0, 0, 'PENDING_APPROVAL', ?, ?, ?, NOW())`,
+      [b.room_id, b.equipment_id || null, b.source, String(b.description).trim(), req.user.id, roomEquipmentId, req.user.id]);
     return r.insertId;
   });
   res.status(201).json(await queryOne('SELECT * FROM maintenance_records WHERE id = ?', [id]));
 }));
 
-async function decide(req, res, status) {
-  const reason = status === 'REJECTED' ? String(req.body.reason || '').trim() : null;
-  if (status === 'REJECTED' && !reason) throw badRequest('Vui lòng ghi lý do từ chối');
-  const eligible = status === 'REJECTED' ? "status IN ('REPORTED','PENDING_APPROVAL')" : "status = 'PENDING_APPROVAL'";
-  const r = await query(
-    `UPDATE maintenance_records SET status = ?, approved_by = ?, rejection_reason = ?
-      WHERE id = ? AND ${eligible}`,
-    [status, req.user.id, reason, req.params.id]);
-  if (!r.affectedRows) throw conflict('Phiếu không ở trạng thái chờ xử lý');
-  res.json({ message: status === 'APPROVED' ? 'Đã duyệt chi phí sửa chữa' : 'Đã từ chối phiếu sửa chữa' });
-}
-router.post('/:id/approve', ownerOnly, wrap((req, res) => decide(req, res, 'APPROVED')));
-router.post('/:id/reject', ownerOnly, wrap((req, res) => decide(req, res, 'REJECTED')));
+// Phiếu "Chờ duyệt": rejection_reason rỗng = đang chờ Chủ trọ; có lý do = bị từ chối, chờ bổ sung.
+const waiting = "status = 'PENDING_APPROVAL' AND rejection_reason IS NULL";
 
-router.post('/:id/start', wrap(async (req, res) => {
-  const r = await query("UPDATE maintenance_records SET status = 'IN_PROGRESS' WHERE id = ? AND status = 'APPROVED'", [req.params.id]);
-  if (!r.affectedRows) throw conflict('Chỉ phiếu đã duyệt mới được bắt đầu sửa');
-  res.json({ message: 'Đã bắt đầu sửa chữa' });
+// Chủ trọ nhập dự toán và duyệt trong một bước.
+router.post('/:id/approve', ownerOnly, wrap(async (req, res) => {
+  requireFields(req.body, ['cost']);
+  const cost = toNumber(req.body.cost, 'Chi phí');
+  const used = toNumber(req.body.used_from_stock || 0, 'Số lượng lấy từ kho', { integer: true });
+  await transaction(async (conn) => {
+    const [[ticket]] = await conn.query(`SELECT * FROM maintenance_records WHERE id = ? AND ${waiting} FOR UPDATE`, [req.params.id]);
+    if (!ticket) throw conflict('Phiếu không ở trạng thái chờ duyệt');
+    if (used > 0) {
+      if (!ticket.equipment_id) throw badRequest('Phiếu không gắn thiết bị để xuất kho');
+      const [[stock]] = await conn.query('SELECT stock_quantity FROM equipments WHERE id = ?', [ticket.equipment_id]);
+      if (stock.stock_quantity < used) throw badRequest('Kho không đủ thiết bị để thay thế');
+    }
+    await conn.query("UPDATE maintenance_records SET status = 'APPROVED', cost = ?, used_from_stock = ?, approved_by = ? WHERE id = ?",
+      [cost, used, req.user.id, ticket.id]);
+  });
+  res.json({ message: 'Đã duyệt chi phí sửa chữa' });
+}));
+
+router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
+  const reason = String(req.body.reason || '').trim();
+  if (!reason || reason.length > 500) throw badRequest('Lý do từ chối là bắt buộc (tối đa 500 ký tự)');
+  const r = await query(`UPDATE maintenance_records SET rejection_reason = ? WHERE id = ? AND ${waiting}`, [reason, req.params.id]);
+  if (!r.affectedRows) throw conflict('Phiếu không ở trạng thái chờ duyệt');
+  res.json({ message: 'Đã từ chối, chờ bổ sung thông tin' });
+}));
+
+const rejected = "status = 'PENDING_APPROVAL' AND rejection_reason IS NOT NULL";
+
+// Bổ sung phiếu bị từ chối và gửi lại cho Chủ trọ.
+router.post('/:id/resubmit', wrap(async (req, res) => {
+  const description = String(req.body.description || '').trim();
+  if (!description || description.length > 500) throw badRequest('Mô tả bắt buộc và tối đa 500 ký tự');
+  const r = await query(`UPDATE maintenance_records SET description = ?, rejection_reason = NULL WHERE id = ? AND ${rejected}`,
+    [description, req.params.id]);
+  if (!r.affectedRows) throw conflict('Chỉ phiếu bị từ chối mới được gửi lại');
+  res.json({ message: 'Đã gửi lại phiếu' });
+}));
+
+// Đóng phiếu bị từ chối khi thiết bị thực tế vẫn dùng được.
+router.post('/:id/close', wrap(async (req, res) => {
+  await transaction(async (conn) => {
+    const [[m]] = await conn.query(`SELECT * FROM maintenance_records WHERE id = ? AND ${rejected} FOR UPDATE`, [req.params.id]);
+    if (!m) throw conflict('Chỉ phiếu bị từ chối mới được đóng');
+    if (m.room_equipment_id) await conn.query("UPDATE room_equipments SET `condition` = 'GOOD' WHERE id = ? AND `condition` = 'BROKEN'", [m.room_equipment_id]);
+    await conn.query("UPDATE maintenance_records SET status = 'DONE', completed_at = NOW() WHERE id = ?", [m.id]);
+  });
+  res.json({ message: 'Đã đóng phiếu, thiết bị trở lại trạng thái Tốt' });
 }));
 
 router.post('/:id/unrepairable', ownerOnly, wrap(async (req, res) => {
@@ -132,11 +148,11 @@ router.post('/:id/unrepairable', ownerOnly, wrap(async (req, res) => {
   await transaction(async (conn) => {
     const [[ticket]] = await conn.query('SELECT * FROM maintenance_records WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!ticket) throw notFound();
-    if (!['REPORTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'].includes(ticket.status)) throw conflict('Phiếu không ở trạng thái có thể xác nhận không sửa được');
+    if (!['PENDING_APPROVAL', 'APPROVED'].includes(ticket.status)) throw conflict('Phiếu không ở trạng thái có thể xác nhận không sửa được');
     const [[item]] = await conn.query("SELECT * FROM room_equipments WHERE id = ? AND `condition` = 'BROKEN' FOR UPDATE", [ticket.room_equipment_id]);
     if (!item) throw conflict('Không tìm thấy thiết bị hỏng đang gắn với phiếu');
     await conn.query("UPDATE room_equipments SET `condition` = 'UNREPAIRABLE', unrepairable_reason = ? WHERE id = ?", [reason, item.id]);
-    await conn.query("UPDATE maintenance_records SET status = 'UNREPAIRABLE' WHERE id = ?", [ticket.id]);
+    await conn.query("UPDATE maintenance_records SET status = 'DONE', completed_at = NOW() WHERE id = ?", [ticket.id]);
   });
   res.json({ message: 'Đã xác nhận thiết bị không thể sửa chữa' });
 }));
@@ -146,7 +162,7 @@ router.post('/:id/complete', wrap(async (req, res) => {
   await transaction(async (conn) => {
     const [[m]] = await conn.query('SELECT * FROM maintenance_records WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!m) throw notFound();
-    if (!['APPROVED', 'IN_PROGRESS'].includes(m.status)) throw conflict('Phiếu chưa được duyệt hoặc đã kết thúc');
+    if (m.status !== 'APPROVED') throw conflict('Phiếu chưa được duyệt hoặc đã kết thúc');
     if (m.used_from_stock > 0) {
       const [r] = await conn.query('UPDATE equipments SET stock_quantity = stock_quantity - ? WHERE id = ? AND stock_quantity >= ?', [m.used_from_stock, m.equipment_id, m.used_from_stock]);
       if (!r.affectedRows) throw badRequest('Kho không đủ thiết bị để thay thế');

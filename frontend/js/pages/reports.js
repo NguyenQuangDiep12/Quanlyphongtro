@@ -144,7 +144,7 @@ export default {
       const shown = onlyBroken ? rows.filter((r) => ['BROKEN', 'UNREPAIRABLE'].includes(r.condition)) : rows;
       const view = modal({ title: `${onlyBroken ? 'Thiết bị hỏng' : 'Thiết bị đang dùng'} · ${room.room_code}`, wide: true, body: table([
         { label: 'Thiết bị', render: (r) => `${esc(r.name)} <small>#${r.id}</small>` },
-        { label: 'Tình trạng', render: (r) => badge(r.maintenance_status === 'IN_PROGRESS' ? 'REPAIRING' : r.condition) },
+        { label: 'Tình trạng', render: (r) => badge(r.condition) },
         { label: 'Phiếu sửa chữa', render: (r) => r.maintenance_ticket_id ? `<button class="link-btn" data-action="maintenance" data-id="${r.maintenance_ticket_id}">#${r.maintenance_ticket_id} · ${badge(r.maintenance_status)}</button>` : '—' },
         { label: 'Ngày lắp', render: (r) => date(r.installed_at) },
       ], shown, { empty: 'Không có thiết bị phù hợp' }) });

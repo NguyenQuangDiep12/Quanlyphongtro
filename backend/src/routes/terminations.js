@@ -149,7 +149,7 @@ router.post('/', wrap(async (req, res) => {
       if (check.condition_at_check !== 'GOOD' && !note) throw badRequest('Cần ghi chú tình trạng thiết bị bị hỏng');
       if (item.condition === 'UNREPAIRABLE' && check.condition_at_check === 'GOOD') throw conflict('Thiết bị đã xác nhận không thể sửa, cần xử lý theo quy trình thanh lý');
       if (check.condition_at_check === 'GOOD' && item.condition !== 'GOOD') {
-        const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+        const [[openTicket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [item.id]);
         if (openTicket) throw conflict('Cần hoàn tất phiếu sửa chữa trước khi xác nhận thiết bị tốt');
       }
     }
@@ -173,10 +173,10 @@ router.post('/', wrap(async (req, res) => {
         [r.insertId, item.id, check.condition_at_check, note || null, req.user.id]);
       if (['BROKEN', 'UNREPAIRABLE'].includes(check.condition_at_check) && item.condition === 'GOOD') {
         await conn.query("UPDATE room_equipments SET `condition` = 'BROKEN' WHERE id = ?", [item.id]);
-        const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [item.id]);
+        const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [item.id]);
         if (!ticket) await conn.query(
           `INSERT INTO maintenance_records (room_id, equipment_id, room_equipment_id, source, description, cost, used_from_stock, status, created_by, reporter_id, reported_at)
-           VALUES (?, ?, ?, 'TENANT_REPORT', ?, 0, 0, 'REPORTED', ?, ?, NOW())`,
+           VALUES (?, ?, ?, 'TENANT_REPORT', ?, 0, 0, 'PENDING_APPROVAL', ?, ?, NOW())`,
           [c.room_id, item.equipment_id, item.id, `Phát hiện khi kiểm tra trả phòng${check.condition_at_check === 'UNREPAIRABLE' ? ' (đề xuất không thể sửa)' : ''}: ${note}`, req.user.id, req.user.id]);
       }
     }
@@ -207,7 +207,7 @@ router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
     const [tickets] = await conn.query(
       `SELECT mr.id, mr.room_equipment_id FROM maintenance_records mr
          JOIN termination_equipment_checks x ON x.room_equipment_id = mr.room_equipment_id AND x.termination_id = ?
-        WHERE mr.status = 'REPORTED' AND mr.created_at >= ? AND mr.description LIKE 'Phát hiện khi kiểm tra trả phòng%'`,
+        WHERE mr.status = 'PENDING_APPROVAL' AND mr.rejection_reason IS NULL AND mr.created_at >= ? AND mr.description LIKE 'Phát hiện khi kiểm tra trả phòng%'`,
       [m.id, m.created_at]);
     for (const t of tickets) {
       await conn.query('DELETE FROM maintenance_records WHERE id = ?', [t.id]);

@@ -91,7 +91,7 @@ CREATE TABLE maintenance_records (
   description  VARCHAR(500) NOT NULL,
   cost         DECIMAL(12,0) NOT NULL DEFAULT 0,
   used_from_stock INT NOT NULL DEFAULT 0,
-  status       ENUM('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS','REJECTED','DONE','UNREPAIRABLE') NOT NULL,
+  status       ENUM('PENDING_APPROVAL','APPROVED','DONE') NOT NULL,
   created_by   INT NOT NULL,
   room_equipment_id INT,
   reporter_id  INT,

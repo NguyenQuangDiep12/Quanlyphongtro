@@ -35,7 +35,6 @@ export const SHOW_DISPOSAL = false;
 
 const STATUS = {
   AVAILABLE: ['Trống', 'green'], OCCUPIED: ['Đã thuê', 'blue'], MAINTENANCE: ['Bảo trì', 'orange'],
-  REPORTED: ['Mới báo', 'red'], IN_PROGRESS: ['Đang sửa', 'blue'], REPAIRING: ['Đang sửa', 'blue'],
   UNREPAIRABLE: ['Không thể sửa', 'red'], REMOVED: ['Đã tháo', 'orange'], DISPOSED: ['Đã thanh lý', ''],
   LOW: ['Thấp', ''], MEDIUM: ['Trung bình', 'orange'], HIGH: ['Cao', 'red'],
   PENDING_APPROVAL: ['Chờ duyệt', 'orange'], ACTIVE: ['Hiệu lực', 'green'], ENDED: ['Đã kết thúc', ''], CANCELLED: ['Đã hủy', 'red'],

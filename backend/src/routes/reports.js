@@ -10,7 +10,7 @@ router.get('/summary', wrap(async (req, res) => {
   const byStatus = Object.fromEntries(rooms.map((r) => [r.status, Number(r.n)]));
   const pending = await queryOne(
     `SELECT (SELECT COUNT(*) FROM contracts WHERE status = 'PENDING_APPROVAL') AS contracts,
-            (SELECT COUNT(*) FROM maintenance_records WHERE status = 'PENDING_APPROVAL') AS maintenance,
+            (SELECT COUNT(*) FROM maintenance_records WHERE status = 'PENDING_APPROVAL' AND rejection_reason IS NULL) AS maintenance,
             (SELECT COUNT(*) FROM terminations WHERE status = 'PENDING_APPROVAL') AS terminations,
             (SELECT COUNT(*) FROM registrations WHERE status = 'PENDING') AS registrations`,
   );
@@ -122,7 +122,7 @@ router.get('/rooms/:id/equipments', wrap(async (req, res) => {
     `SELECT re.id, re.equipment_id, e.name, e.unit, re.quantity, re.condition, re.installed_at,
             m.id AS maintenance_ticket_id, m.status AS maintenance_status, m.description AS maintenance_description
        FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
-       LEFT JOIN maintenance_records m ON m.room_equipment_id = re.id AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS')
+       LEFT JOIN maintenance_records m ON m.room_equipment_id = re.id AND m.status IN ('PENDING_APPROVAL','APPROVED')
       WHERE re.room_id = ? AND re.condition IN ('GOOD','BROKEN','UNREPAIRABLE')
       ORDER BY (re.condition IN ('BROKEN','UNREPAIRABLE')) DESC, e.name, re.id`, [room.id]));
 }));

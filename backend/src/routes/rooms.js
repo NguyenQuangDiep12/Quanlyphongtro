@@ -30,9 +30,9 @@ router.get('/:id', wrap(async (req, res) => {
     `SELECT re.id, re.equipment_id, e.name, e.unit, re.quantity, re.condition, re.installed_at,
             re.unrepairable_reason, re.removed_at, re.removed_by,
             (SELECT m.id FROM maintenance_records m WHERE m.room_equipment_id = re.id
-              AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') ORDER BY m.id DESC LIMIT 1) AS maintenance_ticket_id,
+              AND m.status IN ('PENDING_APPROVAL','APPROVED') ORDER BY m.id DESC LIMIT 1) AS maintenance_ticket_id,
             (SELECT m.status FROM maintenance_records m WHERE m.room_equipment_id = re.id
-              AND m.status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') ORDER BY m.id DESC LIMIT 1) AS maintenance_status
+              AND m.status IN ('PENDING_APPROVAL','APPROVED') ORDER BY m.id DESC LIMIT 1) AS maintenance_status
        FROM room_equipments re JOIN equipments e ON e.id = re.equipment_id
       WHERE re.room_id = ? AND re.condition IN ('GOOD','BROKEN','UNREPAIRABLE') ORDER BY e.name`,
     [room.id],
@@ -149,7 +149,7 @@ router.patch('/:id/equipments/:reId', wrap(async (req, res) => {
     if (!equipment) throw notFound();
     if (!['GOOD', 'BROKEN'].includes(equipment.condition)) throw conflict('Tình trạng thiết bị chỉ được thay đổi trong kho hoặc khi chưa tháo');
     if (cond === 'GOOD') {
-      const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [equipment.id]);
+      const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [equipment.id]);
       if (ticket) throw conflict('Thiết bị có phiếu sửa chữa chưa hoàn tất');
     }
     await conn.query('UPDATE room_equipments SET `condition` = ? WHERE id = ?', [cond, equipment.id]);
@@ -164,9 +164,9 @@ router.post('/:id/equipments/:reId/unrepairable', ownerOnly, wrap(async (req, re
     const [[item]] = await conn.query("SELECT * FROM room_equipments WHERE id = ? AND room_id = ? AND `condition` = 'BROKEN' FOR UPDATE", [req.params.reId, req.params.id]);
     if (!item) throw conflict('Chỉ thiết bị đang hỏng mới được xác nhận không thể sửa');
     const [tickets] = await conn.query(
-      "SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') FOR UPDATE", [item.id]);
+      "SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') FOR UPDATE", [item.id]);
     await conn.query("UPDATE room_equipments SET `condition` = 'UNREPAIRABLE', unrepairable_reason = ? WHERE id = ?", [reason, item.id]);
-    if (tickets.length) await conn.query("UPDATE maintenance_records SET status = 'UNREPAIRABLE' WHERE id IN (?)", [tickets.map((ticket) => ticket.id)]);
+    if (tickets.length) await conn.query("UPDATE maintenance_records SET status = 'DONE', completed_at = NOW() WHERE id IN (?)", [tickets.map((ticket) => ticket.id)]);
   });
   res.json({ message: 'Đã xác nhận thiết bị không thể sửa chữa' });
 }));
@@ -176,7 +176,7 @@ router.delete('/:id/equipments/:reId', wrap(async (req, res) => {
   await transaction(async (conn) => {
     const [[re]] = await conn.query('SELECT * FROM room_equipments WHERE id = ? AND room_id = ? FOR UPDATE', [req.params.reId, req.params.id]);
     if (!re) throw notFound();
-    const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('REPORTED','PENDING_APPROVAL','APPROVED','IN_PROGRESS') LIMIT 1", [re.id]);
+    const [[ticket]] = await conn.query("SELECT id FROM maintenance_records WHERE room_equipment_id = ? AND status IN ('PENDING_APPROVAL','APPROVED') LIMIT 1", [re.id]);
     if (ticket) throw conflict('Không thể tháo thiết bị đang có phiếu sửa chữa chưa hoàn tất');
     if (re.condition === 'GOOD') await conn.query('UPDATE equipments SET stock_quantity = stock_quantity + ? WHERE id = ?', [re.quantity, re.equipment_id]);
     else if (re.condition !== 'UNREPAIRABLE') throw conflict('Chỉ tháo thiết bị còn tốt hoặc đã xác nhận không thể sửa');

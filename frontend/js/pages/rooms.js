@@ -38,7 +38,7 @@ async function openDetail(id, reload) {
         { label: 'Thiết bị', render: (e) => `${esc(e.name)} <small>#${e.id}</small>` },
         { label: 'Số lượng', render: (e) => `${e.quantity} ${esc(e.unit)}` },
         { label: 'Ngày lắp', render: (e) => date(e.installed_at) },
-        { label: 'Tình trạng', render: (e) => badge(e.maintenance_status === 'IN_PROGRESS' ? 'IN_PROGRESS' : e.condition) },
+        { label: 'Tình trạng', render: (e) => badge(e.condition) },
         { label: 'Lý do không thể sửa', render: (e) => esc(e.unrepairable_reason) },
       ], r.equipments, {
         empty: 'Chưa có thiết bị',
