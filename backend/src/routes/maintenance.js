@@ -89,16 +89,13 @@ router.post('/', wrap(async (req, res) => {
   res.status(201).json(await queryOne('SELECT * FROM maintenance_records WHERE id = ?', [id]));
 }));
 
-// Phiếu "Chờ duyệt": rejection_reason rỗng = đang chờ Chủ trọ; có lý do = bị từ chối, chờ bổ sung.
-const waiting = "status = 'PENDING_APPROVAL' AND rejection_reason IS NULL";
-
 // Chủ trọ nhập dự toán và duyệt trong một bước.
 router.post('/:id/approve', ownerOnly, wrap(async (req, res) => {
   requireFields(req.body, ['cost']);
   const cost = toNumber(req.body.cost, 'Chi phí');
   const used = toNumber(req.body.used_from_stock || 0, 'Số lượng lấy từ kho', { integer: true });
   await transaction(async (conn) => {
-    const [[ticket]] = await conn.query(`SELECT * FROM maintenance_records WHERE id = ? AND ${waiting} FOR UPDATE`, [req.params.id]);
+    const [[ticket]] = await conn.query(`SELECT * FROM maintenance_records WHERE id = ? AND status = 'PENDING_APPROVAL' FOR UPDATE`, [req.params.id]);
     if (!ticket) throw conflict('Phiếu không ở trạng thái chờ duyệt');
     if (used > 0) {
       if (!ticket.equipment_id) throw badRequest('Phiếu không gắn thiết bị để xuất kho');
@@ -111,35 +108,15 @@ router.post('/:id/approve', ownerOnly, wrap(async (req, res) => {
   res.json({ message: 'Đã duyệt chi phí sửa chữa' });
 }));
 
+// Từ chối kết thúc phiếu; thiết bị giữ nguyên tình trạng, phiếu được lưu làm lịch sử.
 router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
   const reason = String(req.body.reason || '').trim();
   if (!reason || reason.length > 500) throw badRequest('Lý do từ chối là bắt buộc (tối đa 500 ký tự)');
-  const r = await query(`UPDATE maintenance_records SET rejection_reason = ? WHERE id = ? AND ${waiting}`, [reason, req.params.id]);
+  const r = await query(
+    "UPDATE maintenance_records SET status = 'REJECTED', rejection_reason = ?, approved_by = ? WHERE id = ? AND status = 'PENDING_APPROVAL'",
+    [reason, req.user.id, req.params.id]);
   if (!r.affectedRows) throw conflict('Phiếu không ở trạng thái chờ duyệt');
-  res.json({ message: 'Đã từ chối, chờ bổ sung thông tin' });
-}));
-
-const rejected = "status = 'PENDING_APPROVAL' AND rejection_reason IS NOT NULL";
-
-// Bổ sung phiếu bị từ chối và gửi lại cho Chủ trọ.
-router.post('/:id/resubmit', wrap(async (req, res) => {
-  const description = String(req.body.description || '').trim();
-  if (!description || description.length > 500) throw badRequest('Mô tả bắt buộc và tối đa 500 ký tự');
-  const r = await query(`UPDATE maintenance_records SET description = ?, rejection_reason = NULL WHERE id = ? AND ${rejected}`,
-    [description, req.params.id]);
-  if (!r.affectedRows) throw conflict('Chỉ phiếu bị từ chối mới được gửi lại');
-  res.json({ message: 'Đã gửi lại phiếu' });
-}));
-
-// Đóng phiếu bị từ chối khi thiết bị thực tế vẫn dùng được.
-router.post('/:id/close', wrap(async (req, res) => {
-  await transaction(async (conn) => {
-    const [[m]] = await conn.query(`SELECT * FROM maintenance_records WHERE id = ? AND ${rejected} FOR UPDATE`, [req.params.id]);
-    if (!m) throw conflict('Chỉ phiếu bị từ chối mới được đóng');
-    if (m.room_equipment_id) await conn.query("UPDATE room_equipments SET `condition` = 'GOOD' WHERE id = ? AND `condition` = 'BROKEN'", [m.room_equipment_id]);
-    await conn.query("UPDATE maintenance_records SET status = 'DONE', completed_at = NOW() WHERE id = ?", [m.id]);
-  });
-  res.json({ message: 'Đã đóng phiếu, thiết bị trở lại trạng thái Tốt' });
+  res.json({ message: 'Đã từ chối phiếu sửa chữa' });
 }));
 
 router.post('/:id/unrepairable', ownerOnly, wrap(async (req, res) => {

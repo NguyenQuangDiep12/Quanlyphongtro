@@ -1,6 +1,6 @@
 // Sửa chữa thiết bị (Chức năng 2)
 import { api, session } from '../api.js';
-import { esc, money, date, badge, table, card, modal, field, selectField, options, onAction, toast, confirmBox } from '../ui.js';
+import { esc, money, date, badge, table, card, modal, field, selectField, options, onAction, toast } from '../ui.js';
 
 export default {
   async render(el) {
@@ -26,12 +26,8 @@ export default {
         actions: (r) => {
           if (r.status === 'APPROVED') return `<button class="btn btn-sm btn-primary" data-action="complete" data-id="${r.id}">Hoàn thành</button>`;
           if (r.status !== 'PENDING_APPROVAL') return '';
-          if (r.rejection_reason) {
-            return `<button class="btn btn-sm" data-action="resubmit" data-id="${r.id}">Bổ sung &amp; gửi lại</button>
-              <button class="btn btn-sm" data-action="close" data-id="${r.id}">Đóng phiếu</button>`;
-          }
           return session.isOwner()
-            ? `<button class="btn btn-sm btn-success" data-action="approve" data-id="${r.id}">Duyệt</button>
+            ? `<button class="btn btn-sm btn-success" data-action="approve" data-id="${r.id}">Dự toán &amp; duyệt</button>
                <button class="btn btn-sm btn-danger" data-action="reject" data-id="${r.id}">Từ chối</button>` : '';
         },
       });
@@ -39,7 +35,7 @@ export default {
 
     el.innerHTML = `
       <div class="toolbar">
-        <select data-status>${options(['PENDING_APPROVAL', 'APPROVED', 'DONE'], '', 'Tất cả trạng thái')}</select>
+        <select data-status>${options(['PENDING_APPROVAL', 'APPROVED', 'DONE', 'REJECTED'], '', 'Tất cả trạng thái')}</select>
         <span class="spacer"></span>
         <button class="btn btn-primary" data-action="create">+ Lập phiếu sửa chữa</button>
       </div>
@@ -72,28 +68,14 @@ export default {
       },
       approve: async (id) => {
         const t = tickets.find((x) => String(x.id) === id);
-        const { approval_limit: limit } = await api.get('/maintenance/config');
         modal({
-          title: `Duyệt phiếu #${id}`,
-          body: `<p>Hạn mức tham khảo: <b>${money(limit)}</b></p><div class="form-grid">
+          title: `Dự toán và duyệt phiếu #${id}`,
+          body: `<p>${esc(t.room_code)} · ${esc(t.equipment_name || 'Không gắn thiết bị')}: ${esc(t.description)}</p><div class="form-grid">
             ${field('cost', 'Chi phí dự toán (đ)', { type: 'number', value: t.cost, required: true, attrs: 'min="0" step="1000"' })}
-            ${t.equipment_id ? field('used_from_stock', 'Số lượng lấy từ kho để thay', { type: 'number', value: t.used_from_stock, attrs: 'min="0"' }) : ''}</div>`,
-          submitText: 'Duyệt',
+            ${t.equipment_id ? field('used_from_stock', 'Số lượng thay từ kho (0 = sửa ngoài)', { type: 'number', value: t.used_from_stock, attrs: 'min="0"' }) : ''}</div>`,
+          submitText: 'Duyệt phiếu',
           onSubmit: async (data) => { await api.post(`/maintenance/${id}/approve`, data); toast('Đã duyệt', 'success'); await load(); },
         });
-      },
-      resubmit: async (id) => {
-        const t = tickets.find((x) => String(x.id) === id);
-        modal({
-          title: `Bổ sung phiếu #${id}`,
-          body: `<p>Lý do bị từ chối: ${esc(t.rejection_reason)}</p><label class="full">Mô tả *<textarea name="description" rows="3" required maxlength="500">${esc(t.description)}</textarea></label>`,
-          submitText: 'Gửi lại',
-          onSubmit: async (data) => { await api.post(`/maintenance/${id}/resubmit`, data); toast('Đã gửi lại phiếu', 'success'); await load(); },
-        });
-      },
-      close: async (id) => {
-        if (!(await confirmBox('Đóng phiếu này? Thiết bị sẽ trở lại trạng thái Tốt, không trừ kho.'))) return;
-        await api.post(`/maintenance/${id}/close`); toast('Đã đóng phiếu', 'success'); await load();
       },
       reject: async (id) => {
         const m = modal({ title: `Từ chối phiếu #${id}`, body: '<label class="full">Lý do từ chối *<textarea name="reason" rows="3" required maxlength="500"></textarea></label>', submitText: 'Từ chối', onSubmit: async (data) => { await api.post(`/maintenance/${id}/reject`, data); toast('Đã từ chối phiếu', 'success'); await load(); } });
