@@ -60,7 +60,7 @@ async function openDetail(id, reload) {
       ${r.maintenance_history?.length ? `<h4>Lịch sử báo hỏng / sửa chữa</h4>${table([
         { label: 'Mã phiếu', render: (m) => `#${m.id}` }, { label: 'Thiết bị', render: (m) => esc(m.equipment_name) || '—' },
         { label: 'Mô tả', render: (m) => `${esc(m.description)}${m.rejection_reason ? `<br><small>Lý do từ chối: ${esc(m.rejection_reason)}</small>` : ''}${m.unrepairable_reason ? `<br><small>Không thể sửa: ${esc(m.unrepairable_reason)}</small>` : ''}` },
-        { label: 'Mức độ', render: (m) => m.severity ? badge(m.severity) : '—' }, { label: 'Trạng thái', render: (m) => badge(m.status) },
+        { label: 'Trạng thái', render: (m) => badge(m.status) },
         { label: 'Ngày báo', render: (m) => date(m.reported_at) }, { label: 'Ngày hoàn tất', render: (m) => date(m.completed_at) },
         { label: 'Chi phí', render: (m) => money(m.cost) },
       ], r.maintenance_history, { empty: 'Chưa có lịch sử sửa chữa' })}` : ''}
@@ -90,12 +90,11 @@ async function openDetail(id, reload) {
         body: `<div class="form-grid">
           <label>Phòng<input value="${esc(r.room_code)}" readonly></label>
           <label>Thiết bị<input value="${esc(equipment.name)}" readonly></label>
-          <label>Mức độ<select name="severity" required><option value="">-- Chọn mức độ --</option><option value="LOW">Thấp</option><option value="MEDIUM">Trung bình</option><option value="HIGH">Cao</option></select></label>
           <label class="full">Mô tả hư hỏng *<textarea name="description" rows="3" maxlength="500" required></textarea></label>
         </div>`,
         submitText: 'Gửi báo hỏng',
         onSubmit: async (d) => {
-          const ticket = await api.post('/maintenance', { room_id: r.id, equipment_record_id: equipment.id, severity: d.severity, description: d.description });
+          const ticket = await api.post('/maintenance', { room_id: r.id, equipment_record_id: equipment.id, description: d.description });
           toast(`Đã gửi báo hỏng #${ticket.id}`, 'success');
           await refresh();
         },

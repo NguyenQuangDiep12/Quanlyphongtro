@@ -28,9 +28,8 @@ router.get('/config', (req, res) => res.json({ approval_limit: config.maintenanc
 // Room detail damage report: equipment_record_id refers to room_equipments.id.
 router.post('/', wrap(async (req, res) => {
   const b = req.body;
-  if (b.equipment_record_id !== undefined || b.severity !== undefined) {
-    requireFields(b, ['room_id', 'equipment_record_id', 'description', 'severity']);
-    oneOf(b.severity, ['LOW', 'MEDIUM', 'HIGH'], 'Mức độ');
+  if (b.equipment_record_id !== undefined) {
+    requireFields(b, ['room_id', 'equipment_record_id', 'description']);
     if (b.cost !== undefined || b.used_from_stock !== undefined) throw badRequest('Báo hỏng không nhận chi phí hoặc vật tư dự kiến');
     const description = String(b.description).trim();
     if (!description || description.length > 500) throw badRequest('Mô tả bắt buộc và tối đa 500 ký tự');
@@ -52,9 +51,9 @@ router.post('/', wrap(async (req, res) => {
         itemId = item.insertId;
       } else await conn.query("UPDATE room_equipments SET `condition` = 'BROKEN' WHERE id = ?", [equipment.id]);
       const [insert] = await conn.query(
-        `INSERT INTO maintenance_records (room_id, equipment_id, source, description, cost, used_from_stock, status, created_by, room_equipment_id, reporter_id, severity, reported_at)
-         VALUES (?, ?, 'TENANT_REPORT', ?, 0, 0, 'PENDING_APPROVAL', ?, ?, ?, ?, NOW())`,
-        [equipment.room_id, equipment.equipment_id, description, req.user.id, itemId, req.user.id, b.severity]);
+        `INSERT INTO maintenance_records (room_id, equipment_id, source, description, cost, used_from_stock, status, created_by, room_equipment_id, reporter_id, reported_at)
+         VALUES (?, ?, 'TENANT_REPORT', ?, 0, 0, 'PENDING_APPROVAL', ?, ?, ?, NOW())`,
+        [equipment.room_id, equipment.equipment_id, description, req.user.id, itemId, req.user.id]);
       return insert.insertId;
     });
     return res.status(201).json(await queryOne('SELECT * FROM maintenance_records WHERE id = ?', [id]));

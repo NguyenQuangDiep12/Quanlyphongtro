@@ -43,18 +43,18 @@ async function login(username) {
   const roomStatus = room.status;
   const initialStock = equipments.data.find((item) => item.id === equipment.equipment_id)?.stock_quantity;
 
-  const invalid = await call(staff, 'POST', '/maintenance', { room_id: room.id, equipment_record_id: equipment.id + 999999, severity: 'LOW', description: 'Invalid relationship check' });
+  const invalid = await call(staff, 'POST', '/maintenance', { room_id: room.id, equipment_record_id: equipment.id + 999999, description: 'Invalid relationship check' });
   check('Invalid room/equipment relationship rejected', invalid.status === 400);
   const failedCreateView = await call(staff, 'GET', `/rooms/${room.id}`);
   check('Failed creation leaves equipment condition unchanged', failedCreateView.data.equipments.find((e) => e.id === equipment.id)?.condition === 'GOOD');
 
-  const body = { room_id: room.id, equipment_record_id: equipment.id, severity: 'HIGH', description: 'Integration damage report' };
+  const body = { room_id: room.id, equipment_record_id: equipment.id, description: 'Integration damage report' };
   const concurrent = await Promise.all([call(staff, 'POST', '/maintenance', body), call(staff, 'POST', '/maintenance', body)]);
   const created = concurrent.find((result) => result.status === 201);
   check('Concurrent duplicate reports create one ticket', concurrent.filter((result) => result.status === 201).length === 1 && concurrent.filter((result) => result.status === 409).length === 1);
   if (!created) throw new Error('No report was created; remaining workflow checks cannot run');
   const ticket = created.data;
-  check('STAFF reports damaged equipment successfully', ticket.status === 'REPORTED' && ticket.reporter_id !== null && ticket.severity === 'HIGH');
+  check('STAFF reports damaged equipment successfully', ticket.status === 'REPORTED' && ticket.reporter_id !== null);
   check('OWNER sees the newly created maintenance ticket', (await call(owner, 'GET', `/maintenance?status=REPORTED`)).data.some((item) => item.id === ticket.id));
   check('STAFF cannot approve a ticket', (await call(staff, 'POST', `/maintenance/${ticket.id}/approve`)).status === 403);
   check('STAFF cannot modify restricted repair costs', (await call(staff, 'POST', `/maintenance/${ticket.id}/estimate`, { cost: 1000 })).status === 403);

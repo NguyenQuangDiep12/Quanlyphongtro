@@ -14,7 +14,6 @@ export default {
         { label: 'Thiết bị', render: (r) => esc(r.equipment_name) || '—' },
         { label: 'Người báo', render: (r) => esc(r.reporter_name || r.created_by_name) || '—' },
         { label: 'Ngày báo', render: (r) => date(r.reported_at || r.created_at) },
-        { label: 'Mức độ', render: (r) => r.severity ? badge(r.severity) : '—' },
         { label: 'Nguồn', render: (r) => badge(r.source) },
         { label: 'Mô tả', render: (r) => `${esc(r.description)}${r.rejection_reason ? `<br><small>Lý do từ chối: ${esc(r.rejection_reason)}</small>` : ''}` },
         { label: 'Chi phí', render: (r) => money(r.cost), cls: 'right' },
