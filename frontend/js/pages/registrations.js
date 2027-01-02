@@ -24,7 +24,6 @@ async function openRegistration(reload) {
         ${field('desired_start_date', 'Ngày bắt đầu hợp đồng', { type: 'date', value: todayStr(), required: true })}
         ${field('end_date', 'Ngày kết thúc hợp đồng', { type: 'date', value: addMonths(todayStr(), 12), required: true })}
         ${field('deposit_amount', 'Số tiền cọc thực nhận (đ)', { type: 'number', value: rooms[0]?.price ?? '', attrs: 'min="0" step="1000"' })}
-        ${field('deposit_paid_at', 'Ngày nhận cọc', { type: 'date', value: todayStr(), required: true })}
         <label class="full">Dịch vụ đăng ký thêm (tính cố định hằng tháng)
           <div class="check-list">${services.map((s) => `<label><input type="checkbox" name="service_ids" value="${s.id}" data-multi> ${esc(s.name)} (${money(s.unit_price)})</label>`).join('') || '<span class="muted">Không có</span>'}</div>
         </label>
