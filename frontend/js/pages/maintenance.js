@@ -69,7 +69,7 @@ export default {
         const t = tickets.find((x) => String(x.id) === id);
         modal({
           title: `Dự toán và duyệt phiếu #${id}`,
-          body: `<p>${esc(t.room_code)} · ${esc(t.equipment_name || 'Không gắn thiết bị')}: ${esc(t.description)}</p><div class="form-grid">
+          body: `<p>Phòng: ${esc(t.room_code)}. Thiết bị: ${esc(t.equipment_name || 'Không gắn thiết bị')}. Nội dung: ${esc(t.description)}</p><div class="form-grid">
             ${field('cost', 'Chi phí dự toán (đ)', { type: 'number', value: t.cost, required: true, attrs: 'min="0" step="1000"' })}
             ${t.equipment_id ? field('used_from_stock', 'Số lượng thay từ kho (0 = sửa ngoài)', { type: 'number', value: t.used_from_stock, attrs: 'min="0"' }) : ''}</div>`,
           submitText: 'Duyệt phiếu',

@@ -38,7 +38,7 @@ export default {
           const totals = rev.totals;
           const debtTable = table([
             { label: 'Mã hóa đơn', render: (d) => `<button class="link-btn" data-action="payments" data-id="${d.id}"><b>${esc(d.code)}</b></button>` },
-            { label: 'Phòng', key: 'room_code' }, { label: 'Khách thuê', render: (d) => `${esc(d.tenant_name)} · ${esc(d.phone)}` },
+            { label: 'Phòng', key: 'room_code' }, { label: 'Khách thuê', render: (d) => `Tên: ${esc(d.tenant_name)}. Điện thoại: ${esc(d.phone)}` },
             { label: 'Tổng hóa đơn', render: (d) => money(d.total_amount), cls: 'right' },
             { label: 'Đã thanh toán', render: (d) => money(d.paid), cls: 'right' },
             { label: 'Còn phải thu', render: (d) => `<b>${money(d.remaining)}</b>`, cls: 'right' },
@@ -129,7 +129,7 @@ export default {
       },
       payments: async (id) => {
         const invoice = await api.get(`/invoices/${id}`);
-        modal({ title: `Lịch sử thanh toán · ${invoice.code}`, body: table([
+        modal({ title: `Lịch sử thanh toán của hóa đơn ${invoice.code}`, body: table([
           { label: 'Ngày', render: (p) => date(p.paid_at) }, { label: 'Số tiền', render: (p) => money(p.amount), cls: 'right' },
           { label: 'Hình thức', render: (p) => esc(p.method) }, { label: 'Người nhận', key: 'received_by_name' }, { label: 'Ghi chú', key: 'note' },
         ], invoice.payments, { empty: 'Chưa có giao dịch' }) });
@@ -142,10 +142,10 @@ export default {
       const rows = await api.get(`/reports/rooms/${roomId}/equipments`);
       const room = await api.get(`/rooms/${roomId}`);
       const shown = onlyBroken ? rows.filter((r) => ['BROKEN', 'UNREPAIRABLE'].includes(r.condition)) : rows;
-      const view = modal({ title: `${onlyBroken ? 'Thiết bị hỏng' : 'Thiết bị đang dùng'} · ${room.room_code}`, wide: true, body: table([
+      const view = modal({ title: `${onlyBroken ? 'Thiết bị hỏng' : 'Thiết bị đang dùng'} của phòng ${room.room_code}`, wide: true, body: table([
         { label: 'Thiết bị', render: (r) => `${esc(r.name)} <small>#${r.id}</small>` },
         { label: 'Tình trạng', render: (r) => badge(r.condition) },
-        { label: 'Phiếu sửa chữa', render: (r) => r.maintenance_ticket_id ? `<button class="link-btn" data-action="maintenance" data-id="${r.maintenance_ticket_id}">#${r.maintenance_ticket_id} · ${badge(r.maintenance_status)}</button>` : '—' },
+        { label: 'Phiếu sửa chữa', render: (r) => r.maintenance_ticket_id ? `<button class="link-btn" data-action="maintenance" data-id="${r.maintenance_ticket_id}">Phiếu số ${r.maintenance_ticket_id}. Trạng thái ${badge(r.maintenance_status)}</button>` : '—' },
         { label: 'Ngày lắp', render: (r) => date(r.installed_at) },
       ], shown, { empty: 'Không có thiết bị phù hợp' }) });
       onAction(view, { maintenance: () => { view.close(); location.hash = '#/maintenance'; } });

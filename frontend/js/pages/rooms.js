@@ -25,7 +25,7 @@ async function openDetail(id, reload) {
     body: `
       <dl class="info-list">
         <dt>Trạng thái</dt><dd>${badge(r.status)}</dd>
-        <dt>Tầng / Diện tích</dt><dd>Tầng ${r.floor} · ${num(r.area)} m²</dd>
+        <dt>Tầng / Diện tích</dt><dd>Tầng ${r.floor}. Diện tích ${num(r.area)} m².</dd>
         <dt>Giá thuê</dt><dd>${money(r.price)} / tháng</dd>
         <dt>Số người tối đa</dt><dd>${r.max_occupants}</dd>
         <dt>Khách đang thuê</dt><dd>${r.current_contract
@@ -86,7 +86,7 @@ async function openDetail(id, reload) {
     report: async (equipmentRecordId) => {
       const equipment = r.equipments.find((item) => String(item.id) === String(equipmentRecordId));
       modal({
-        title: `Báo hỏng · ${equipment.name}`,
+        title: `Báo hỏng thiết bị ${equipment.name}`,
         body: `<div class="form-grid">
           <label>Phòng<input value="${esc(r.room_code)}" readonly></label>
           <label>Thiết bị<input value="${esc(equipment.name)}" readonly></label>

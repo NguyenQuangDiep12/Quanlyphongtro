@@ -117,8 +117,7 @@ export default {
     el.innerHTML = `
       <div class="toolbar"><span class="spacer"></span>
         <button class="btn btn-primary" data-action="create">+ Tiếp nhận trả phòng</button></div>
-      <div class="alert green">Quy trình: kiểm tra phòng, CSVC và chốt chỉ số → lập hóa đơn tất toán (khấu trừ tiền cọc) → Chủ trọ duyệt
-        → khách thanh toán phần thiếu / nhận lại cọc → lập biên bản kết thúc hợp đồng, phòng trở về trạng thái Trống.</div>
+      <div class="alert green">Quy trình: Bước 1, kiểm tra phòng, cơ sở vật chất và chốt chỉ số. Bước 2, lập hóa đơn tất toán và khấu trừ tiền cọc. Bước 3, Chủ trọ duyệt. Bước 4, khách thanh toán phần còn thiếu hoặc nhận lại tiền cọc. Bước 5, lập biên bản kết thúc hợp đồng và chuyển phòng về trạng thái Trống.</div>
       ${card('Yêu cầu trả phòng', '<div data-list></div>')}`;
     const reload = async () => { await load(); ctx.refreshNav(); };
 
@@ -127,7 +126,7 @@ export default {
       invoice: (id) => openInvoice(id, reload),
       inspection: async (id) => {
         const record = await api.get(`/terminations/${id}`);
-        modal({ title: `Kiểm tra tài sản · ${record.contract_code}`, body: table([
+        modal({ title: `Kiểm tra tài sản của hợp đồng ${record.contract_code}`, body: table([
           { label: 'Thiết bị', render: (item) => `${esc(item.equipment_name)} #${item.room_equipment_id}` },
           { label: 'Kết quả', render: (item) => badge(item.condition_at_check) },
           { label: 'Ghi chú', key: 'notes' }, { label: 'Người kiểm tra', key: 'checked_by_name' },

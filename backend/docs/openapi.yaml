@@ -1446,7 +1446,7 @@ paths:
       description: |-
         **Quyền:** Chỉ Chủ trọ (Nhân viên gọi sẽ nhận 403).
 
-        Chỉ gia hạn hợp đồng `ACTIVE`; ngày mới phải sau ngày kết thúc hiện tại (400).
+        Chỉ gia hạn hợp đồng `ACTIVE`. Ngày bắt đầu gia hạn mặc định là ngày liền sau ngày kết thúc hiện tại. Ngày kết thúc mới phải sau ngày bắt đầu gia hạn. Giá thuê mới là không bắt buộc; nếu bỏ trống thì giữ nguyên giá hiện tại.
       security:
       - bearerAuth: []
       parameters:
@@ -1460,12 +1460,23 @@ paths:
               required:
               - end_date
               properties:
+                start_date:
+                  type: string
+                  format: date
+                  description: Bỏ trống thì lấy ngày liền sau ngày kết thúc hiện tại
                 end_date:
                   type: string
                   format: date
                   example: '2028-05-31'
+                rent_price:
+                  type: integer
+                  minimum: 0
+                  description: Giá thuê mới theo tháng. Bỏ trống để giữ nguyên giá hiện tại.
+                  example: 1600000
             example:
+              start_date: '2027-12-21'
               end_date: '2028-05-31'
+              rent_price: 1600000
       responses:
         '200':
           description: Thành công
@@ -1474,7 +1485,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Message'
               example:
-                message: Đã gia hạn hợp đồng
+                message: Đã gia hạn hợp đồng và lưu lịch sử thay đổi
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

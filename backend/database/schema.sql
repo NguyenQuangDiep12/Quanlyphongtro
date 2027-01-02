@@ -199,6 +199,7 @@ CREATE TABLE contract_extensions (
   id INT AUTO_INCREMENT PRIMARY KEY,
   contract_id INT NOT NULL,
   old_end_date DATE NOT NULL,
+  new_start_date DATE NULL,   -- ngày bắt đầu kỳ gia hạn
   new_end_date DATE NOT NULL,
   old_rent_price DECIMAL(12,0) NOT NULL,
   new_rent_price DECIMAL(12,0) NOT NULL,

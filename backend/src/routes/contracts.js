@@ -1,7 +1,7 @@
 // Hợp đồng thuê phòng (Chức năng 1 - lập, duyệt, ký)
 const router = require('express').Router();
 const { query, queryOne, transaction } = require('../db');
-const { wrap, requireFields, requireDate, toNumber, badRequest, notFound, conflict } = require('../utils/http');
+const { wrap, requireFields, requireDate, toNumber, badRequest, notFound, conflict, addDays } = require('../utils/http');
 const { ownerOnly } = require('../middleware/auth');
 const billing = require('../services/billing');
 
@@ -39,7 +39,11 @@ router.get('/:id', wrap(async (req, res) => {
   );
   c.termination = await queryOne('SELECT * FROM terminations WHERE contract_id = ?', [c.id]);
   c.extensions = await query(
-    `SELECT x.*, u.full_name AS changed_by_name FROM contract_extensions x
+    `SELECT x.id, x.contract_id, x.old_end_date,
+            COALESCE(x.new_start_date, DATE_ADD(x.old_end_date, INTERVAL 1 DAY)) AS new_start_date,
+            x.new_end_date, x.old_rent_price, x.new_rent_price, x.changed_by, x.changed_at,
+            u.full_name AS changed_by_name
+       FROM contract_extensions x
       JOIN users u ON u.id = x.changed_by WHERE x.contract_id = ? ORDER BY x.changed_at DESC`, [c.id]);
   res.json(c);
 }));
@@ -101,23 +105,30 @@ router.post('/:id/reject', ownerOnly, wrap(async (req, res) => {
   res.json({ message: 'Đã từ chối hợp đồng' });
 }));
 
-// Gia hạn hợp đồng: PUT /api/contracts/:id/extend { end_date }
+// Gia hạn hợp đồng: PUT /api/contracts/:id/extend { start_date?, end_date, rent_price? }
 router.put('/:id/extend', wrap(async (req, res) => {
-  requireFields(req.body, ['end_date']);
-  requireDate(req.body.end_date, 'Ngày kết thúc mới');
-  const nextPrice = req.body.rent_price === undefined || req.body.rent_price === '' ? null : toNumber(req.body.rent_price, 'Giá thuê mới');
-  await transaction(async (conn) => {
+  const b = req.body;
+  requireFields(b, ['end_date']);
+  const endDate = requireDate(b.end_date, 'Ngày kết thúc mới');
+  const hasStartDate = b.start_date !== undefined && b.start_date !== null && String(b.start_date).trim() !== '';
+  const nextPrice = b.rent_price === undefined || b.rent_price === null || b.rent_price === ''
+    ? null : toNumber(b.rent_price, 'Giá thuê mới', { integer: true });
+  const extension = await transaction(async (conn) => {
     const [[c]] = await conn.query('SELECT * FROM contracts WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!c) throw notFound('Không tìm thấy hợp đồng');
     if (c.status !== 'ACTIVE') throw conflict('Chỉ gia hạn được hợp đồng đang hiệu lực');
-    if (req.body.end_date <= c.end_date) throw badRequest('Ngày kết thúc mới phải sau ngày kết thúc hiện tại');
+    const startDate = hasStartDate ? requireDate(b.start_date, 'Ngày bắt đầu gia hạn') : addDays(c.end_date, 1);
+    if (startDate <= c.end_date) throw badRequest('Ngày bắt đầu gia hạn phải sau ngày kết thúc hiện tại');
+    if (endDate <= startDate) throw badRequest('Ngày kết thúc mới phải sau ngày bắt đầu gia hạn');
+    if (endDate <= c.end_date) throw badRequest('Ngày kết thúc mới phải sau ngày kết thúc hiện tại');
     const rent = nextPrice === null ? Number(c.rent_price) : nextPrice;
-    await conn.query(
-      'INSERT INTO contract_extensions (contract_id, old_end_date, new_end_date, old_rent_price, new_rent_price, changed_by) VALUES (?, ?, ?, ?, ?, ?)',
-      [c.id, c.end_date, req.body.end_date, c.rent_price, rent, req.user.id]);
-    await conn.query('UPDATE contracts SET end_date = ?, rent_price = ? WHERE id = ?', [req.body.end_date, rent, c.id]);
+    const [result] = await conn.query(
+      'INSERT INTO contract_extensions (contract_id, old_end_date, new_start_date, new_end_date, old_rent_price, new_rent_price, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [c.id, c.end_date, startDate, endDate, c.rent_price, rent, req.user.id]);
+    await conn.query('UPDATE contracts SET end_date = ?, rent_price = ? WHERE id = ?', [endDate, rent, c.id]);
+    return { id: result.insertId, start_date: startDate, end_date: endDate, rent_price: rent };
   });
-  res.json({ message: 'Đã gia hạn hợp đồng và lưu lịch sử thay đổi' });
+  res.json({ message: 'Đã gia hạn hợp đồng và lưu lịch sử thay đổi', extension });
 }));
 
 module.exports = router;

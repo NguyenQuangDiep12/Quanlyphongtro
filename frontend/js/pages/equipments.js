@@ -40,7 +40,7 @@ export default {
       const rows = all.filter((item) => String(item.equipment_id) === String(equipmentId));
       const candidates = (await api.get('/equipments/removed')).filter((item) => String(item.equipment_id) === String(equipmentId));
       const view = modal({
-        title: `Lịch sử thanh lý · ${el.rows.find((item) => String(item.id) === String(equipmentId)).name}`,
+        title: `Lịch sử thanh lý thiết bị ${el.rows.find((item) => String(item.id) === String(equipmentId)).name}`,
         wide: true,
         body: `<h4>Thiết bị đã tháo, chờ thanh lý</h4>${table([
           { label: 'Phòng', key: 'room_code' }, { label: 'Số lượng', key: 'quantity' }, { label: 'Lý do không thể sửa', key: 'unrepairable_reason' },

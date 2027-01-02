@@ -76,7 +76,7 @@ export default {
               <dt>CMND/CCCD</dt><dd>${esc(t.identity_number)}</dd>
               <dt>Ngày sinh</dt><dd>${date(t.date_of_birth) || '—'}</dd>
               <dt>Giới tính</dt><dd>${label(t.gender) || '—'}</dd>
-              <dt>Điện thoại / Email</dt><dd>${esc(t.phone)} ${t.email ? ' · ' + esc(t.email) : ''}</dd>
+              <dt>Điện thoại / Email</dt><dd>Số điện thoại: ${esc(t.phone)}.${t.email ? ' Email: ' + esc(t.email) + '.' : ''}</dd>
               <dt>Nghề nghiệp</dt><dd>${esc(t.occupation) || '—'}</dd>
               <dt>Quê quán</dt><dd>${esc(t.hometown) || '—'}</dd>
               <dt>Thường trú</dt><dd>${esc(t.permanent_address) || '—'}</dd>
